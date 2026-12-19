@@ -78,6 +78,29 @@ err = shell.ShowMessage("Export", "Report saved.")
 Cancellation returns no error and an empty selection or `false`.
 `SaveFile` only chooses a destination. Your code writes the file.
 
+### Clipboard
+
+Use `WriteClipboard` and `ReadClipboard` from a worker goroutine while
+`Run` is active. A single clipboard item can offer several representations.
+The receiving app chooses the format it understands.
+
+```go
+err := shell.WriteClipboard(shell.ClipboardItem{
+    "text/plain": []byte("Hello"),
+    "text/html": []byte("<strong>Hello</strong>"),
+    "application/x-myapp": []byte{1, 2, 3},
+})
+item, err := shell.ReadClipboard()
+```
+
+Use lowercase MIME types without parameters and UTF-8 text. Plain text,
+HTML fragments, RTF (`text/rtf`) and PNG use native clipboard formats. Other
+types round-trip between go-shell apps in one private format. Reading returns
+the supported representations of the first item. The API is only available
+to Go code. It does not grant clipboard permissions to the web view.
+
+### Additional windows
+
 Call `NewWindow` from a request handler to open another window at the app's
 original address. Supplied parameters replace matching query keys and the page
 can read them from `location.search`. The shell reserves `shell_token`.
