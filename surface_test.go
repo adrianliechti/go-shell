@@ -3,6 +3,7 @@ package shell
 import (
 	"errors"
 	"image"
+	"sync"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ type testImage struct {
 }
 
 func (d *testDevice) newSurface() (surfaceBackend, error) { return new(testSurface), nil }
-func (d *testDevice) newVideo(t []MediaTrack) (videoBackend, error) {
+func (d *testDevice) newVideo(t []MediaTrack, _ sync.Locker) (videoBackend, error) {
 	return &testVideo{tracks: t}, nil
 }
 func (d *testDevice) close()                                      { d.closed = true }
