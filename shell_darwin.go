@@ -2,12 +2,14 @@ package shell
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers
+#include <stdbool.h>
 #include <stdlib.h>
 #include <stdint.h>
 
 void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t rendererContext);
-void ShellPickFolder(const char *title, uintptr_t ctx);
+void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
+void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
 int ShellOpenWindow(const char *url);
 */
@@ -17,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime/cgo"
+	"strings"
 	"sync"
 	"unsafe"
 )
@@ -160,14 +163,34 @@ func openWindow(address string) error {
 	return nil
 }
 
-func pickFolder(title string) (string, error) {
+func openDialog(d fileDialog) ([]string, error) {
+	title := C.CString(d.title)
+	name := C.CString(d.name)
+	extensions := C.CString(strings.Join(d.extensions, ","))
+	defer C.free(unsafe.Pointer(title))
+	defer C.free(unsafe.Pointer(name))
+	defer C.free(unsafe.Pointer(extensions))
+
+	ch := make(chan string)
+	handle := cgo.NewHandle(ch)
+	defer handle.Delete()
+	C.ShellPickPaths(title, name, extensions, C.bool(d.folder), C.bool(d.multiple), C.bool(d.save), C.uintptr_t(handle))
+	var paths []string
+	for path := range ch {
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+func messageDialog(title, message string, confirm bool) (bool, error) {
 	t := C.CString(title)
+	m := C.CString(message)
 	defer C.free(unsafe.Pointer(t))
-
-	ch := make(chan string, 1)
-
-	C.ShellPickFolder(t, C.uintptr_t(cgo.NewHandle(ch)))
-
+	defer C.free(unsafe.Pointer(m))
+	ch := make(chan bool, 1)
+	handle := cgo.NewHandle(ch)
+	defer handle.Delete()
+	C.ShellMessage(t, m, C.bool(confirm), C.uintptr_t(handle))
 	return <-ch, nil
 }
 
@@ -179,17 +202,17 @@ func shellShutdown(ctx C.uintptr_t) {
 	cgo.Handle(ctx).Value().(func())()
 }
 
-//export shellFolderPicked
-func shellFolderPicked(path *C.char, ctx C.uintptr_t) {
-	handle := cgo.Handle(ctx)
-	ch := handle.Value().(chan string)
-	handle.Delete()
-
+//export shellPickedPath
+func shellPickedPath(path *C.char, ctx C.uintptr_t) {
+	ch := cgo.Handle(ctx).Value().(chan string)
 	if path == nil {
-		ch <- ""
+		close(ch)
 		return
 	}
-
 	ch <- C.GoString(path)
-	C.free(unsafe.Pointer(path))
+}
+
+//export shellMessageDone
+func shellMessageDone(ok C.bool, ctx C.uintptr_t) {
+	cgo.Handle(ctx).Value().(chan bool) <- bool(ok)
 }

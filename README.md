@@ -60,13 +60,23 @@ anchors), page zoom, reload, and a menu bar / dark-mode aware chrome. Try it:
 cd example && task run
 ```
 
-The one native call the browser cannot make itself — choosing a *directory*
-and learning its path — is exposed as a plain function the backend can call
-from a request handler (never from the main goroutine):
+The Go backend can open native dialogs on the active window. Call these
+from a request handler or another goroutine while `Run` is active. The main
+goroutine runs the window's event loop. Each call waits for the user. Only
+one dialog can be open at a time.
 
 ```go
-path, err := shell.PickFolder("Open Workspace") // "" if cancelled
+files, err := shell.PickFiles(shell.FilePickerOptions{
+    Title: "Choose images", Multiple: true, Extensions: []string{"png", "jpg"},
+})
+folder, err := shell.PickFolder("Open Workspace")
+path, err := shell.SaveFile(shell.SaveFileOptions{Title: "Export", Name: "report.csv"})
+ok, err := shell.Confirm("Replace report?", "The previous report will be lost.")
+err = shell.ShowMessage("Export", "Report saved.")
 ```
+
+Cancellation returns no error and an empty selection or `false`.
+`SaveFile` only chooses a destination. Your code writes the file.
 
 Call `NewWindow` from a request handler to open another window at the app's
 original address. Supplied parameters replace matching query keys and the page

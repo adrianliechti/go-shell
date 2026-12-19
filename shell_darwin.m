@@ -1,10 +1,12 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <stdint.h>
 #include <string.h>
 
-extern void shellFolderPicked(char *path, uintptr_t ctx);
+extern void shellPickedPath(const char *path, uintptr_t ctx);
+extern void shellMessageDone(bool ok, uintptr_t ctx);
 extern void shellAttachRenderer(uintptr_t ctx, void *webView);
 extern void shellDetachRenderer(uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
@@ -758,31 +760,77 @@ static void BuildMenu(ShellApp *app, NSArray *customFileItems) {
     NSApp.windowsMenu = windowMenu;
 }
 
-void ShellPickFolder(const char *title, uintptr_t ctx) {
-    NSString *message = title ? [NSString stringWithUTF8String:title] : nil;
+void ShellPickPaths(const char *title, const char *name, const char *extensions,
+                    bool folder, bool multiple, bool save, uintptr_t ctx) {
+    NSString *message = [NSString stringWithUTF8String:title];
+    NSString *suggestion = [NSString stringWithUTF8String:name];
+    NSString *suffixes = [NSString stringWithUTF8String:extensions];
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSOpenPanel *panel = [NSOpenPanel openPanel];
-        panel.canChooseFiles = NO;
-        panel.canChooseDirectories = YES;
-        panel.canCreateDirectories = YES;
-        panel.allowsMultipleSelection = NO;
-
-        if (message.length > 0) {
-            panel.message = message;
+        if (gApp.shutdownStarted) {
+            shellPickedPath(NULL, ctx);
+            return;
+        }
+        NSSavePanel *panel;
+        if (save) {
+            panel = [NSSavePanel savePanel];
+            if (suggestion.length) panel.nameFieldStringValue = suggestion;
+        } else {
+            NSOpenPanel *open = [NSOpenPanel openPanel];
+            open.canChooseFiles = !folder;
+            open.canChooseDirectories = folder;
+            open.canCreateDirectories = folder;
+            open.allowsMultipleSelection = multiple;
+            panel = open;
+        }
+        if (message.length) panel.message = message;
+        if (@available(macOS 11.0, *)) {
+            NSMutableArray<UTType *> *types = [NSMutableArray array];
+            for (NSString *ext in [suffixes componentsSeparatedByString:@","]) {
+                if (!ext.length) continue;
+                UTType *type = [UTType typeWithFilenameExtension:ext];
+                if (type) [types addObject:type];
+            }
+            if (types.count) panel.allowedContentTypes = types;
         }
 
         void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
-            NSURL *url = response == NSModalResponseOK ? panel.URLs.firstObject : nil;
-            shellFolderPicked(url ? strdup(url.path.fileSystemRepresentation) : NULL, ctx);
+            if (response == NSModalResponseOK) {
+                NSArray<NSURL *> *urls = save ? @[panel.URL] : ((NSOpenPanel *)panel).URLs;
+                for (NSURL *url in urls) shellPickedPath(url.fileSystemRepresentation, ctx);
+            }
+            shellPickedPath(NULL, ctx);
         };
-
         NSWindow *window = gApp.activeWindow.window;
-
-        if (window != nil) {
+        if (window) {
             [panel beginSheetModalForWindow:window completionHandler:finish];
         } else {
             finish([panel runModal]);
+        }
+    });
+}
+
+void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx) {
+    NSString *heading = [NSString stringWithUTF8String:title];
+    NSString *body = [NSString stringWithUTF8String:message];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gApp.shutdownStarted) {
+            shellMessageDone(false, ctx);
+            return;
+        }
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = heading ?: @"";
+        alert.informativeText = body ?: @"";
+        [alert addButtonWithTitle:@"OK"];
+        if (confirm) [alert addButtonWithTitle:@"Cancel"];
+        void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
+            shellMessageDone(response == NSAlertFirstButtonReturn, ctx);
+        };
+        NSWindow *window = gApp.activeWindow.window;
+        if (window) {
+            [alert beginSheetModalForWindow:window completionHandler:finish];
+        } else {
+            finish([alert runModal]);
         }
     });
 }

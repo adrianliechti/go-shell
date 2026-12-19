@@ -188,19 +188,6 @@ var errWindowNotRunning = errors.New("shell: window is not running")
 // tokenParam carries the per-run token on a window's first navigation.
 const tokenParam = "shell_token"
 
-// PickFolder opens the native directory picker on the shell window and
-// returns the chosen path, or "" if the user cancels. It must be called
-// while Run is active and never from the main goroutine (which is busy
-// running the event loop) — an HTTP handler of the hosted app is the
-// natural place.
-func PickFolder(title string) (string, error) {
-	if !running.Load() {
-		return "", errWindowNotRunning
-	}
-
-	return pickFolder(title)
-}
-
 // NewWindow opens another window of the running app. The window loads the
 // address the first one opened — Options.URL, or the Handler's root — with
 // params added to its query. Supplied keys replace existing values. The shell
