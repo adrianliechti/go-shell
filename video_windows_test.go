@@ -73,6 +73,7 @@ func TestVideoFrames(t *testing.T) {
 
 	deadline := time.Now().Add(15 * time.Second)
 	frames := 0
+	var firstPTS, lastPTS int64
 	var pixel [4]byte
 	for time.Now().Before(deadline) && frames < 3 {
 		if e, _ := v.err.Load().(error); e != nil {
@@ -104,10 +105,14 @@ func TestVideoFrames(t *testing.T) {
 		row := unsafe.Slice((*byte)(mapped.data), int(mapped.rowPitch)*h)
 		copy(pixel[:], row[int(mapped.rowPitch)*h/2+w/2*4:])
 		context.call(15, uintptr(unsafe.Pointer(staging)), 0)
+		if frames == 0 {
+			firstPTS = pts
+		}
+		lastPTS = pts
 		frames++
 	}
-	if frames == 0 {
-		t.Fatalf("no frame in 15 s (ready state %d)", v.engine.call(engineGetReadyState))
+	if frames < 2 || lastPTS <= firstPTS {
+		t.Fatalf("video did not advance: %d frames, PTS %d to %d (ready state %d)", frames, firstPTS, lastPTS, v.engine.call(engineGetReadyState))
 	}
 	// BGRA: red, give or take the encoding.
 	if b, g, r := pixel[0], pixel[1], pixel[2]; r < 200 || g > 60 || b > 60 {
