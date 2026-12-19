@@ -28,11 +28,11 @@ const (
 	dcCreateSurface          = 8
 	targetSetRoot            = 3
 	visualTransform          = 8
-	visualClip               = 15
-	visualSetContent         = 16
-	visualAdd                = 17
-	visualRemove             = 18
-	visualRemoveAll          = 19
+	visualClip               = 14
+	visualSetContent         = 15
+	visualAdd                = 16
+	visualRemove             = 17
+	visualRemoveAll          = 18
 	surfaceBeginDraw         = 3
 	surfaceEndDraw           = 4
 	contextUpdateSubresource = 48
