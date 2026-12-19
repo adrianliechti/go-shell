@@ -163,7 +163,7 @@ browser. With `URL`, protecting the server is the caller's responsibility.
 
 ## Native drawing surfaces
 
-For a chart, video viewer, editor or other pixel content, pass a zero-value
+For a chart, video player, editor or other pixel content, pass a zero-value
 `Renderer` to `Run` and create a surface once the initial window has opened.
 The web view handles layout and input. Native layers display above it and
 pass pointer events through to the HTML underneath. macOS uses Core Animation
@@ -216,6 +216,36 @@ func showChart(r *shell.Renderer, img *image.RGBA, clip image.Rectangle) (*shell
   returns an error and the web app continues running. A backend error from
   `Present` closes that surface. Closing the window releases all surfaces.
 
+### Video
+
+A `Video` plays coded audio and video natively: the platform decodes the
+samples and presents them on the video's clock, the audio through the
+default output and the frames in a surface layer. macOS decodes with
+VideoToolbox and AudioToolbox (H.264, HEVC, and VP9 and AV1 where the Mac
+decodes them in hardware; AAC, MP3, Opus). Windows doesn't play video yet:
+`NewVideo` returns `errors.ErrUnsupported` and `Decodes` is false.
+
+```go
+v, err := renderer.NewVideo([]shell.MediaTrack{
+    {Video: true, Codec: "avc1.64001f", Config: avcC, Timescale: 90000, Width: 1280, Height: 720},
+    {Codec: "mp4a.40.2", Config: esDescriptor, Timescale: 44100, SampleRate: 44100, Channels: 2},
+})
+v.Enqueue(0, samples) // coded samples in decoding order, a few seconds ahead
+v.SetPlayback(shell.Playback{Time: 0, Rate: 1, Volume: 1})
+// Show its frames among a surface's layers, in paint order:
+s.Present(clip, []shell.Layer{background, {ID: 9, Bounds: box, Video: v, Fit: shell.FitContain}, controls})
+```
+
+- Tracks name their codec with RFC 6381 strings and carry their MP4
+  decoder configuration (avcC, hvcC, vpcC, av1C; AAC's ES_Descriptor;
+  Opus's OpusHead). `shell.Decodes(codec)` says what the platform decodes.
+- Give samples ahead of the clock; `Flush` drops them before a seek's,
+  `Reformat` changes a track's configuration (a stream's new quality).
+  `SetPlayback` sets the position, rate (0 pauses), volume and mute; a
+  running clock that agrees with it is left alone.
+- A video shows in at most one layer of one surface; omit it to hide its
+  frames. `Close` stops it, and closing the window closes all videos.
+
 ## Packaging
 
 An app ships a single `appicon.png` (square, ideally 1024x1024) next to its
@@ -232,7 +262,8 @@ go tool appbundle -name App -id com.example.app -description "..." -company "...
 ```
 
 - On macOS it assembles `App.app`: binary, generated Info.plist, `icon.icns`
-  rendered from the PNG, ad-hoc code signature.
+  rendered from the PNG, ad-hoc code signature. It targets macOS 14 and
+  later (`-minos`).
 - `-microphone "reason"` adds the macOS microphone usage description an app
   needs before it sets `Options.Microphone`; without it macOS denies capture.
 - On Windows (or with `-os windows`) it builds `App.exe` (windowsgui): a

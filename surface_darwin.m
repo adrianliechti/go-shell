@@ -1,8 +1,10 @@
 #import <Cocoa/Cocoa.h>
+#import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Accelerate/Accelerate.h>
 #import <IOSurface/IOSurface.h>
 #import "surface_darwin.h"
+#import "video_darwin.h"
 
 // The web view remains responsible for pointer events, focus and scrolling.
 @interface ShellOverlay : NSView
@@ -54,17 +56,35 @@ static CGRect Frame(ShellRect r, CGFloat scale) {
     return CGRectMake(r.x / scale, r.y / scale, r.width / scale, r.height / scale);
 }
 
+static AVLayerVideoGravity Gravity(int fit) {
+    switch (fit) {
+    case 1: return AVLayerVideoGravityResizeAspectFill;
+    case 2: return AVLayerVideoGravityResize;
+    default: return AVLayerVideoGravityResizeAspect;
+    }
+}
+
 void ShellSurfacePresent(void *ptr, ShellRect bounds, const ShellItem *items, int count) {
     @autoreleasepool {
         ShellSurface *surface = (__bridge ShellSurface *)ptr;
         // Keep only the most recent complete scene while AppKit is busy.
-        // No pointers into Go memory survive this call.
-        NSMutableArray *buffers = [NSMutableArray arrayWithCapacity:count];
+        // No pointers into Go memory survive this call. An item's content
+        // is an IOSurface, or a video's display layer (NSNull: a video
+        // without one).
+        NSMutableArray *contents = [NSMutableArray arrayWithCapacity:count];
         NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(ShellRect)];
+        NSMutableData *fitData = [NSMutableData dataWithLength:count * sizeof(int)];
         ShellRect *rects = data.mutableBytes;
+        int *fitList = fitData.mutableBytes;
         for (int i = 0; i < count; i++) {
-            [buffers addObject:(__bridge id)items[i].buffer];
+            if (items[i].video) {
+                id layer = (__bridge id)ShellVideoLayer(items[i].video);
+                [contents addObject:layer ?: [NSNull null]];
+            } else {
+                [contents addObject:(__bridge id)items[i].buffer];
+            }
             rects[i] = items[i].bounds;
+            fitList[i] = items[i].fit;
         }
         @synchronized (surface) {
             BOOL scheduled = surface.pending != nil;
@@ -77,22 +97,34 @@ void ShellSurfacePresent(void *ptr, ShellRect bounds, const ShellItem *items, in
                 [CATransaction setDisableActions:YES];
                 CALayer *root = surface.root;
                 root.frame = Frame(bounds, scale);
-                NSArray *layers = root.sublayers;
+                // Image layers are reused in order; a video's display
+                // layer moves to its place among them.
+                NSMutableArray *plain = [NSMutableArray array];
+                for (CALayer *layer in root.sublayers) {
+                    if (![layer isKindOfClass:[AVSampleBufferDisplayLayer class]]) [plain addObject:layer];
+                }
+                NSMutableArray *next = [NSMutableArray arrayWithCapacity:count];
+                NSUInteger reuse = 0;
                 const ShellRect *frames = data.bytes;
+                const int *fits = fitData.bytes;
                 for (int i = 0; i < count; i++) {
+                    id item = contents[i];
                     CALayer *layer;
-                    if (i < layers.count) {
-                        layer = layers[i];
+                    if (item == [NSNull null]) {
+                        continue;
+                    } else if ([item isKindOfClass:[AVSampleBufferDisplayLayer class]]) {
+                        AVSampleBufferDisplayLayer *video = item;
+                        video.videoGravity = Gravity(fits[i]);
+                        video.masksToBounds = fits[i] == 1;
+                        layer = video;
                     } else {
-                        layer = [CALayer layer];
-                        [root addSublayer:layer];
+                        layer = reuse < plain.count ? plain[reuse++] : [CALayer layer];
+                        layer.contents = item;
                     }
                     layer.frame = Frame(frames[i], scale);
-                    layer.contents = buffers[i];
+                    [next addObject:layer];
                 }
-                for (NSUInteger i = count; i < layers.count; i++) {
-                    [layers[i] removeFromSuperlayer];
-                }
+                if (![root.sublayers isEqualToArray:next]) root.sublayers = next;
                 [CATransaction commit];
             };
             if (!scheduled) {

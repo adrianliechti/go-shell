@@ -18,7 +18,10 @@ type testImage struct {
 	closed  bool
 }
 
-func (d *testDevice) newSurface() (surfaceBackend, error)         { return new(testSurface), nil }
+func (d *testDevice) newSurface() (surfaceBackend, error) { return new(testSurface), nil }
+func (d *testDevice) newVideo(t []MediaTrack) (videoBackend, error) {
+	return &testVideo{tracks: t}, nil
+}
 func (d *testDevice) close()                                      { d.closed = true }
 func (s *testSurface) newImage(image.Point) (surfaceImage, error) { return new(testImage), nil }
 func (s *testSurface) present(bounds image.Rectangle, layers []layerPlacement) error {

@@ -4,9 +4,13 @@ typedef struct {
     int x, y, width, height;
 } ShellRect;
 
+// An item shows a buffer, or a video's frames (video, fitted by fit:
+// 0 contain, 1 cover, 2 fill).
 typedef struct {
     ShellRect bounds;
     void *buffer;
+    void *video;
+    int fit;
 } ShellItem;
 
 void *ShellOverlayCreate(void *webView);

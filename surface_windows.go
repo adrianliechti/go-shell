@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"slices"
@@ -124,6 +125,11 @@ func (d *dcDevice) close() {
 	}
 }
 
+// Video needs Media Foundation, which this renderer doesn't use yet.
+func (d *dcDevice) newVideo([]MediaTrack) (videoBackend, error) { return nil, errors.ErrUnsupported }
+
+func platformDecodes(string) bool { return false }
+
 func (d *dcDevice) newSurface() (surfaceBackend, error) {
 	s := &dcSurface{d: d}
 	if err := checkGraphics(d.device.call(dcCreateVisual, uintptr(unsafe.Pointer(&s.root)))); err != nil {
@@ -203,10 +209,13 @@ func (s *dcSurface) present(bounds image.Rectangle, order []layerPlacement) erro
 	if err := checkGraphics(s.root.call(visualClip, uintptr(unsafe.Pointer(&clip)))); err != nil {
 		return err
 	}
-	children := make([]*dcImage, len(order))
-	for i, l := range order {
+	children := make([]*dcImage, 0, len(order))
+	for _, l := range order {
+		if l.pixels == nil { // (a video: unsupported here)
+			continue
+		}
 		p := l.pixels.(*dcImage)
-		children[i] = p
+		children = append(children, p)
 		r := l.bounds.Add(bounds.Min)
 		matrix := [6]float32{float32(r.Dx()) / float32(p.size.X), 0, 0, float32(r.Dy()) / float32(p.size.Y), float32(r.Min.X), float32(r.Min.Y)}
 		if err := checkGraphics(p.visual.call(visualTransform, uintptr(unsafe.Pointer(&matrix)))); err != nil {

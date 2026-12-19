@@ -49,7 +49,12 @@ func caRect(r image.Rectangle) C.ShellRect {
 func (s *caSurface) present(bounds image.Rectangle, order []layerPlacement) error {
 	items := make([]C.ShellItem, len(order))
 	for i, l := range order {
-		items[i] = C.ShellItem{caRect(l.bounds), l.pixels.(*caImage).buffer}
+		items[i].bounds = caRect(l.bounds)
+		if l.video != nil {
+			items[i].video, items[i].fit = l.video.(*caVideo).video, C.int(l.fit)
+		} else {
+			items[i].buffer = l.pixels.(*caImage).buffer
+		}
 	}
 	C.ShellSurfacePresent(s.surface, caRect(bounds), unsafe.SliceData(items), C.int(len(items)))
 	return nil

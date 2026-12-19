@@ -15,17 +15,20 @@ type Renderer struct {
 	device   renderDevice
 	setupErr error
 	surfaces map[*Surface]struct{}
+	videos   map[*Video]struct{}
 }
 
-// Surface is a clipped group of image layers above the web view. Input
-// still goes to the web view. Later surfaces appear above earlier ones.
+// Surface is a clipped group of image and video layers above the web
+// view. Input still goes to the web view. Later surfaces appear above
+// earlier ones.
 type Surface struct {
 	renderer *Renderer
 	backend  surfaceBackend
 	images   map[uint64]retainedImage
 }
 
-// Layer places one premultiplied RGBA image in a surface.
+// Layer places one premultiplied RGBA image in a surface, or a video's
+// frames (Video).
 type Layer struct {
 	// ID identifies the retained image within this surface.
 	ID uint64
@@ -38,10 +41,16 @@ type Layer struct {
 	// in the source bitmap. A new or resized image needs a full first
 	// update starting at (0,0). Omit Updates to reuse the previous pixels.
 	Updates []*image.RGBA
+	// Video, when set, shows the video's current frame in Bounds, fitted
+	// by Fit, instead of an image (no Size or Updates). A video shows in
+	// one layer of one surface at a time.
+	Video *Video
+	Fit   VideoFit
 }
 
 type renderDevice interface {
 	newSurface() (surfaceBackend, error)
+	newVideo([]MediaTrack) (videoBackend, error)
 	close()
 }
 
@@ -61,9 +70,12 @@ type retainedImage struct {
 	pixels surfaceImage
 }
 
+// A placement shows pixels, or a video's frames.
 type layerPlacement struct {
 	bounds image.Rectangle
 	pixels surfaceImage
+	video  videoBackend
+	fit    VideoFit
 }
 
 var errNoRenderer = errors.New("shell: native renderer unavailable")
@@ -87,6 +99,9 @@ func (r *Renderer) detach() {
 	defer r.mu.Unlock()
 	for s := range r.surfaces {
 		s.close()
+	}
+	for v := range r.videos {
+		v.close()
 	}
 	r.setupErr = nil
 	if r.device != nil {
@@ -130,9 +145,25 @@ func (s *Surface) Present(bounds image.Rectangle, layers []Layer) error {
 		return errors.New("shell: invalid surface bounds")
 	}
 	next := make(map[uint64]retainedImage, len(layers))
+	ids := make(map[uint64]bool, len(layers))
+	videos := make(map[*Video]bool)
 	for _, l := range layers {
-		if _, ok := next[l.ID]; ok {
+		if ids[l.ID] {
 			return fmt.Errorf("shell: duplicate layer %d", l.ID)
+		}
+		ids[l.ID] = true
+		if l.Video != nil {
+			if l.Size != (image.Point{}) || len(l.Updates) > 0 || !validRect(l.Bounds) || l.Bounds.Empty() {
+				return fmt.Errorf("shell: invalid video layer %d", l.ID)
+			}
+			if l.Video.renderer != s.renderer || videos[l.Video] {
+				return fmt.Errorf("shell: video layer %d shows a video of another renderer, or one shown twice", l.ID)
+			}
+			if l.Fit < FitContain || l.Fit > FitFill {
+				return fmt.Errorf("shell: invalid video layer %d fit", l.ID)
+			}
+			videos[l.Video] = true
+			continue
 		}
 		size := l.Size
 		if size == (image.Point{}) {
@@ -165,6 +196,13 @@ func (s *Surface) Present(bounds image.Rectangle, layers []Layer) error {
 	s.images = next
 	order := make([]layerPlacement, 0, len(layers))
 	for _, l := range layers {
+		if l.Video != nil {
+			// (a closed video shows nothing)
+			if b := l.Video.current(); b != nil {
+				order = append(order, layerPlacement{bounds: l.Bounds, video: b, fit: l.Fit})
+			}
+			continue
+		}
 		img := next[l.ID]
 		if img.pixels == nil {
 			pixels, err := s.backend.newImage(img.size)
@@ -181,7 +219,7 @@ func (s *Surface) Present(bounds image.Rectangle, layers []Layer) error {
 				return err
 			}
 		}
-		order = append(order, layerPlacement{l.Bounds, img.pixels})
+		order = append(order, layerPlacement{bounds: l.Bounds, pixels: img.pixels})
 	}
 	if err := s.backend.present(bounds, order); err != nil {
 		s.close()
