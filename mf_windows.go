@@ -358,8 +358,17 @@ func mfDecodes(c mfCodec) bool {
 	const flags = 0x1 | 0x2 | 0x4 | 0x40 // sync, async, hardware, sort and filter
 	var list *uintptr
 	var count uint32
-	r, _, _ := procMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), flags, uintptr(unsafe.Pointer(&input)), 0,
-		uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
+	var r uintptr
+	if runtime.GOARCH == "arm64" {
+		// MFTEnumEx takes guidCategory by value. Windows ARM64 passes
+		// a 16-byte GUID in x0 and x1, shifting the other arguments.
+		words := *(*[2]uintptr)(unsafe.Pointer(&category))
+		r, _, _ = procMFTEnumEx.Call(words[0], words[1], flags, uintptr(unsafe.Pointer(&input)), 0,
+			uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
+	} else {
+		r, _, _ = procMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), flags, uintptr(unsafe.Pointer(&input)), 0,
+			uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
+	}
 	if int32(r) < 0 || list == nil {
 		return false
 	}
@@ -441,7 +450,7 @@ func vtable(methods ...any) *uintptr {
 	for i, m := range methods {
 		t[3+i] = windows.NewCallback(m)
 	}
-	return &t[0]
+	return mediaVtable(t)
 }
 
 var errNoMediaFoundation = errors.New("shell: Media Foundation unavailable")

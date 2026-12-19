@@ -3,7 +3,6 @@ package shell
 import (
 	"fmt"
 	"image"
-	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -214,7 +213,7 @@ func (v *mfVideo) playback(p Playback) {
 	}
 	e := v.engine
 	if p.Volume != v.volume {
-		e.call(engineSetVolume, uintptr(math.Float64bits(p.Volume)))
+		e.callDouble(engineSetVolume, p.Volume)
 		v.volume = p.Volume
 	}
 	if p.Muted != v.muted {
@@ -222,7 +221,7 @@ func (v *mfVideo) playback(p Playback) {
 		v.muted = p.Muted
 	}
 	if !v.started || v.seek {
-		e.call(engineSetCurrentTime, uintptr(math.Float64bits(p.Time)))
+		e.callDouble(engineSetCurrentTime, p.Time)
 		v.started, v.seek = true, false
 	}
 	paused := e.call(engineIsPaused) != 0
@@ -233,7 +232,7 @@ func (v *mfVideo) playback(p Playback) {
 		return
 	}
 	if p.Rate != v.rate {
-		e.call(engineSetPlaybackRate, uintptr(math.Float64bits(p.Rate)))
+		e.callDouble(engineSetPlaybackRate, p.Rate)
 		v.rate = p.Rate
 	}
 	if paused {
