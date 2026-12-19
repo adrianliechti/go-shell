@@ -47,6 +47,10 @@ type Options struct {
 	// window; it lives as long as the app.
 	Handler http.Handler
 
+	// Renderer enables native RGBA surfaces above the initial web view.
+	// Leave nil for a web-only window.
+	Renderer *Renderer
+
 	// OnShutdown runs once when the user closes the last window or quits the
 	// app, before Run returns. On macOS the native event loop remains
 	// responsive while the callback runs.

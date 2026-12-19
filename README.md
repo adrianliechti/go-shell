@@ -161,6 +161,61 @@ processes and web pages in browsers (CSRF, DNS rebinding) cannot reach the
 handler — but this also means the app's URL is not usable in an outside
 browser. With `URL`, protecting the server is the caller's responsibility.
 
+## Native drawing surfaces
+
+For a chart, video viewer, editor or other pixel content, pass a zero-value
+`Renderer` to `Run` and create a surface once the initial window has opened.
+The web view handles layout and input. Native layers display above it and
+pass pointer events through to the HTML underneath. macOS uses Core Animation
+and IOSurface. Windows uses DirectComposition and Direct3D 11.
+
+```go
+var renderer shell.Renderer
+// Give your handler access to renderer before starting the window.
+err := shell.Run(shell.Options{Title: "Charts", Handler: mux, Renderer: &renderer})
+```
+
+For example, a handler can keep one surface for the lifetime of a chart.
+This draws a bitmap, then moves and enlarges it without another upload.
+
+```go
+func showChart(r *shell.Renderer, img *image.RGBA, clip image.Rectangle) (*shell.Surface, error) {
+    s, err := r.NewSurface()
+    if err != nil {
+        return nil, err
+    }
+    layer := shell.Layer{ID: 1, Bounds: img.Rect, Size: img.Rect.Size(), Updates: []*image.RGBA{img}}
+    if err := s.Present(clip, []shell.Layer{layer}); err != nil {
+        s.Close()
+        return nil, err
+    }
+    layer.Bounds = image.Rect(8, 8, 8+2*img.Rect.Dx(), 8+2*img.Rect.Dy())
+    layer.Updates = nil
+    if err := s.Present(clip, []shell.Layer{layer}); err != nil {
+        s.Close()
+        return nil, err
+    }
+    return s, nil // call s.Close() when the chart is removed
+}
+```
+
+- The clip rectangle uses device pixels from the top left of the web view.
+  To align it with HTML, multiply the edges from `getBoundingClientRect()`
+  by `devicePixelRatio` and round. Update it on layout or display changes.
+  Layer bounds use the same units relative to the clip's top left.
+- Each call describes all layers in paint order. IDs are local to the
+  surface. Omit a layer to release it. To hide a surface and retain its
+  images, present the same layers with an empty clip. Newer surfaces appear
+  above older surfaces.
+- Use premultiplied `image.RGBA` with a zero origin for the first upload or
+  when the source size changes. Later updates can be subimages, including
+  padded rows. Their rectangles select the pixels to replace. Go buffers
+  can be reused when `Present` returns.
+- The renderer belongs to the initial window. Its methods are safe to call
+  from a handler or worker goroutine. If native setup fails, `NewSurface`
+  returns an error and the web app continues running. A backend error from
+  `Present` closes that surface. Closing the window releases all surfaces.
+
 ## Packaging
 
 An app ships a single `appicon.png` (square, ideally 1024x1024) next to its

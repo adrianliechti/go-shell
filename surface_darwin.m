@@ -1,0 +1,162 @@
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#import <Accelerate/Accelerate.h>
+#import <IOSurface/IOSurface.h>
+#import "surface_darwin.h"
+
+// The web view remains responsible for pointer events, focus and scrolling.
+@interface ShellOverlay : NSView
+@end
+
+@implementation ShellOverlay
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)isFlipped { return YES; }
+@end
+
+void *ShellOverlayCreate(void *webView) {
+    NSView *view = (__bridge NSView *)webView;
+    ShellOverlay *overlay = [[ShellOverlay alloc] initWithFrame:view.bounds];
+    overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    overlay.layer = [CALayer layer];
+    overlay.layer.geometryFlipped = YES;
+    overlay.layer.zPosition = 1;
+    overlay.wantsLayer = YES;
+    [view addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+    return (__bridge_retained void *)overlay;
+}
+
+void ShellOverlayRelease(void *ptr) {
+    ShellOverlay *overlay = (__bridge_transfer ShellOverlay *)ptr;
+    [overlay removeFromSuperview];
+}
+
+@interface ShellSurface : NSObject
+@property(nonatomic, weak) ShellOverlay *overlay;
+@property(nonatomic, strong) CALayer *root;
+@property(nonatomic, copy) dispatch_block_t pending;
+@end
+@implementation ShellSurface
+@end
+
+void *ShellSurfaceCreate(void *ptr) {
+    ShellOverlay *overlay = (__bridge ShellOverlay *)ptr;
+    ShellSurface *surface = [ShellSurface new];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        surface.overlay = overlay;
+        surface.root = [CALayer layer];
+        surface.root.masksToBounds = YES;
+        [overlay.layer addSublayer:surface.root];
+    });
+    return (__bridge_retained void *)surface;
+}
+
+static CGRect Frame(ShellRect r, CGFloat scale) {
+    return CGRectMake(r.x / scale, r.y / scale, r.width / scale, r.height / scale);
+}
+
+void ShellSurfacePresent(void *ptr, ShellRect bounds, const ShellItem *items, int count) {
+    @autoreleasepool {
+        ShellSurface *surface = (__bridge ShellSurface *)ptr;
+        // Keep only the most recent complete scene while AppKit is busy.
+        // No pointers into Go memory survive this call.
+        NSMutableArray *buffers = [NSMutableArray arrayWithCapacity:count];
+        NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(ShellRect)];
+        ShellRect *rects = data.mutableBytes;
+        for (int i = 0; i < count; i++) {
+            [buffers addObject:(__bridge id)items[i].buffer];
+            rects[i] = items[i].bounds;
+        }
+        @synchronized (surface) {
+            BOOL scheduled = surface.pending != nil;
+            __weak ShellSurface *weakSurface = surface;
+            surface.pending = ^{
+                ShellSurface *surface = weakSurface;
+                CGFloat scale = surface.overlay.window.backingScaleFactor;
+                if (scale <= 0) return;
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                CALayer *root = surface.root;
+                root.frame = Frame(bounds, scale);
+                NSArray *layers = root.sublayers;
+                const ShellRect *frames = data.bytes;
+                for (int i = 0; i < count; i++) {
+                    CALayer *layer;
+                    if (i < layers.count) {
+                        layer = layers[i];
+                    } else {
+                        layer = [CALayer layer];
+                        [root addSublayer:layer];
+                    }
+                    layer.frame = Frame(frames[i], scale);
+                    layer.contents = buffers[i];
+                }
+                for (NSUInteger i = count; i < layers.count; i++) {
+                    [layers[i] removeFromSuperlayer];
+                }
+                [CATransaction commit];
+            };
+            if (!scheduled) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    dispatch_block_t draw;
+                    @synchronized (surface) {
+                        draw = surface.pending;
+                        surface.pending = nil;
+                    }
+                    draw();
+                });
+            }
+        }
+    }
+}
+
+void ShellSurfaceRelease(void *ptr) {
+    ShellSurface *surface = (__bridge_transfer ShellSurface *)ptr;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [surface.root removeFromSuperlayer];
+    });
+}
+
+// Allocate and lock once for every batch of patches. IOSurface's aligned
+// row stride can differ from that of the Go image.
+void *ShellBufferCreate(int width, int height, void *previous) {
+    @autoreleasepool {
+        IOSurfaceRef buffer = IOSurfaceCreate((__bridge CFDictionaryRef)@{
+            (__bridge NSString *)kIOSurfaceWidth: @(width),
+            (__bridge NSString *)kIOSurfaceHeight: @(height),
+            (__bridge NSString *)kIOSurfaceBytesPerElement: @4,
+            (__bridge NSString *)kIOSurfacePixelFormat: @((uint32_t)'BGRA')
+        });
+        if (!buffer) return NULL;
+        if (IOSurfaceLock(buffer, 0, NULL) != kIOReturnSuccess) {
+            CFRelease(buffer);
+            return NULL;
+        }
+        if (previous) {
+            IOSurfaceRef old = previous;
+            if (IOSurfaceLock(old, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) {
+                IOSurfaceUnlock(buffer, 0, NULL);
+                CFRelease(buffer);
+                return NULL;
+            }
+            for (int y = 0; y < height; y++) {
+                memcpy(IOSurfaceGetBaseAddress(buffer) + y * IOSurfaceGetBytesPerRow(buffer),
+                       IOSurfaceGetBaseAddress(old) + y * IOSurfaceGetBytesPerRow(old), width * 4);
+            }
+            IOSurfaceUnlock(old, kIOSurfaceLockReadOnly, NULL);
+        }
+        return buffer;
+    }
+}
+
+int ShellBufferWrite(void *ptr, ShellRect area, const uint8_t *pixels, int stride) {
+    IOSurfaceRef buffer = ptr;
+    size_t rowBytes = IOSurfaceGetBytesPerRow(buffer);
+    void *dst = IOSurfaceGetBaseAddress(buffer) + area.y * rowBytes + area.x * 4;
+    vImage_Buffer in = {(void *)pixels, area.height, area.width, stride};
+    vImage_Buffer out = {dst, area.height, area.width, rowBytes};
+    const uint8_t bgra[] = {2, 1, 0, 3};
+    return vImagePermuteChannels_ARGB8888(&in, &out, bgra, kvImageDoNotTile) == kvImageNoError;
+}
+
+void ShellBufferFinish(void *buffer) { IOSurfaceUnlock(buffer, 0, NULL); }
+void ShellBufferRelease(void *buffer) { CFRelease(buffer); }
