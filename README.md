@@ -167,7 +167,8 @@ For a chart, video player, editor or other pixel content, pass a zero-value
 `Renderer` to `Run` and create a surface once the initial window has opened.
 The web view handles layout and input. Native layers display above it and
 pass pointer events through to the HTML underneath. macOS uses Core Animation
-and IOSurface. Windows uses DirectComposition and Direct3D 11.
+and IOSurface. Windows uses DirectComposition and Direct3D 11. Videos
+(below) play with AVFoundation on macOS and Media Foundation on Windows.
 
 ```go
 var renderer shell.Renderer
@@ -222,8 +223,10 @@ A `Video` plays coded audio and video natively: the platform decodes the
 samples and presents them on the video's clock, the audio through the
 default output and the frames in a surface layer. macOS decodes with
 VideoToolbox and AudioToolbox (H.264, HEVC, and VP9 and AV1 where the Mac
-decodes them in hardware; AAC, MP3, Opus). Windows doesn't play video yet:
-`NewVideo` returns `errors.ErrUnsupported` and `Decodes` is false.
+decodes them in hardware; AAC, MP3, Opus). Windows plays them with Media
+Foundation's Media Engine, which reads the samples from a media source the
+shell implements and shows its swap chain through DirectComposition (H.264,
+AAC and MP3 always; HEVC, VP9 and AV1 with their Store extensions; Opus).
 
 ```go
 v, err := renderer.NewVideo([]shell.MediaTrack{
@@ -242,7 +245,9 @@ s.Present(clip, []shell.Layer{background, {ID: 9, Bounds: box, Video: v, Fit: sh
 - Give samples ahead of the clock; `Flush` drops them before a seek's,
   `Reformat` changes a track's configuration (a stream's new quality).
   `SetPlayback` sets the position, rate (0 pauses), volume and mute; a
-  running clock that agrees with it is left alone.
+  running clock that agrees with it is left alone. (On Windows the video
+  seeks where playback starts and after a `Flush`; between them its clock
+  runs on its own.)
 - A video shows in at most one layer of one surface; omit it to hide its
   frames. `Close` stops it, and closing the window closes all videos.
 

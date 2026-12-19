@@ -19,7 +19,7 @@ type testNavigationCore struct {
 	failPopup         bool
 }
 
-var testNavigationCoreVtbl = [64]uintptr{
+var testNavigationCoreVtbl = [128]uintptr{
 	7: windows.NewCallback(func(c *testNavigationCore, h *webViewEventHandler, token *int64) uintptr {
 		(*comObject)(unsafe.Pointer(h)).call(1)
 		c.navigation = h
@@ -61,7 +61,7 @@ type testNavigationArgs struct {
 
 var testSHStrDup = windows.NewLazySystemDLL("shlwapi.dll").NewProc("SHStrDupW")
 
-var testNavigationArgsVtbl = [64]uintptr{
+var testNavigationArgsVtbl = [128]uintptr{
 	3: windows.NewCallback(func(a *testNavigationArgs, out **uint16) uintptr {
 		encoded, err := windows.UTF16PtrFromString(a.uri)
 		if err != nil {

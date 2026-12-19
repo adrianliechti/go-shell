@@ -14,7 +14,7 @@ type testPermissionCore struct {
 	handler *webViewEventHandler
 }
 
-var testPermissionCoreVtbl = [64]uintptr{
+var testPermissionCoreVtbl = [128]uintptr{
 	23: windows.NewCallback(func(c *testPermissionCore, h *webViewEventHandler, token *int64) uintptr {
 		(*comObject)(unsafe.Pointer(h)).call(1)
 		c.handler = h
@@ -38,7 +38,7 @@ type testPermissionArgs struct {
 	state uint32
 }
 
-var testPermissionArgsVtbl = [64]uintptr{
+var testPermissionArgsVtbl = [128]uintptr{
 	3: windows.NewCallback(func(a *testPermissionArgs, out **uint16) uintptr {
 		encoded, err := windows.UTF16PtrFromString(a.uri)
 		if err != nil {

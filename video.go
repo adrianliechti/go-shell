@@ -109,7 +109,7 @@ func (r *Renderer) NewVideo(tracks []MediaTrack) (*Video, error) {
 			return nil, errors.New("shell: media track without timescale")
 		}
 	}
-	b, err := r.device.newVideo(tracks)
+	b, err := r.device.newVideo(tracks, &r.mu)
 	if err != nil {
 		return nil, err
 	}

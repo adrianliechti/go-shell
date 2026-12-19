@@ -48,8 +48,10 @@ const (
 	comGetDisplayName = 5
 )
 
+// comObject is a COM interface pointer: its vtable, seen as an array long
+// enough for the interfaces called (IMFMediaEngineEx has 80 methods).
 type comObject struct {
-	vtbl *[64]uintptr
+	vtbl *[128]uintptr
 }
 
 //go:uintptrescapes

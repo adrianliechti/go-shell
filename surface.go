@@ -50,7 +50,9 @@ type Layer struct {
 
 type renderDevice interface {
 	newSurface() (surfaceBackend, error)
-	newVideo([]MediaTrack) (videoBackend, error)
+	// newVideo makes a video's backend; lock is the renderer's, for its
+	// later work on the device.
+	newVideo(tracks []MediaTrack, lock sync.Locker) (videoBackend, error)
 	close()
 }
 

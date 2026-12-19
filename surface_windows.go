@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"errors"
 	"fmt"
 	"image"
 	"slices"
@@ -28,11 +27,11 @@ const (
 	dcCreateSurface          = 8
 	targetSetRoot            = 3
 	visualTransform          = 8
-	visualClip               = 15
-	visualSetContent         = 16
-	visualAdd                = 17
-	visualRemove             = 18
-	visualRemoveAll          = 19
+	visualClip               = 14
+	visualSetContent         = 15
+	visualAdd                = 16
+	visualRemove             = 17
+	visualRemoveAll          = 18
 	surfaceBeginDraw         = 3
 	surfaceEndDraw           = 4
 	contextUpdateSubresource = 48
@@ -47,7 +46,7 @@ type dcDevice struct {
 type dcSurface struct {
 	d        *dcDevice
 	root     *comObject
-	children []*dcImage
+	children []*comObject // visuals: of images, and of videos (video_windows.go)
 }
 
 type dcImage struct {
@@ -124,11 +123,6 @@ func (d *dcDevice) close() {
 		}
 	}
 }
-
-// Video needs Media Foundation, which this renderer doesn't use yet.
-func (d *dcDevice) newVideo([]MediaTrack) (videoBackend, error) { return nil, errors.ErrUnsupported }
-
-func platformDecodes(string) bool { return false }
 
 func (d *dcDevice) newSurface() (surfaceBackend, error) {
 	s := &dcSurface{d: d}
@@ -209,13 +203,16 @@ func (s *dcSurface) present(bounds image.Rectangle, order []layerPlacement) erro
 	if err := checkGraphics(s.root.call(visualClip, uintptr(unsafe.Pointer(&clip)))); err != nil {
 		return err
 	}
-	children := make([]*dcImage, 0, len(order))
+	children := make([]*comObject, 0, len(order))
 	for _, l := range order {
-		if l.pixels == nil { // (a video: unsupported here)
+		if l.video != nil {
+			if v := l.video.(*mfVideo).place(s.root, l.bounds.Add(bounds.Min), l.fit); v != nil {
+				children = append(children, v)
+			}
 			continue
 		}
 		p := l.pixels.(*dcImage)
-		children = append(children, p)
+		children = append(children, p.visual)
 		r := l.bounds.Add(bounds.Min)
 		matrix := [6]float32{float32(r.Dx()) / float32(p.size.X), 0, 0, float32(r.Dy()) / float32(p.size.Y), float32(r.Min.X), float32(r.Min.Y)}
 		if err := checkGraphics(p.visual.call(visualTransform, uintptr(unsafe.Pointer(&matrix)))); err != nil {
@@ -226,8 +223,8 @@ func (s *dcSurface) present(bounds image.Rectangle, order []layerPlacement) erro
 		if err := checkGraphics(s.root.call(visualRemoveAll)); err != nil {
 			return err
 		}
-		for _, p := range children {
-			if err := checkGraphics(s.root.call(visualAdd, uintptr(unsafe.Pointer(p.visual)), 0, 0)); err != nil {
+		for _, v := range children {
+			if err := checkGraphics(s.root.call(visualAdd, uintptr(unsafe.Pointer(v)), 0, 0)); err != nil {
 				return err
 			}
 		}

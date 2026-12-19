@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"runtime"
+	"sync"
 	"unsafe"
 )
 
@@ -46,7 +47,7 @@ func cTracks(tracks []MediaTrack, pin *runtime.Pinner) (ct []C.ShellTrack, free 
 	}
 }
 
-func (d *caDevice) newVideo(tracks []MediaTrack) (videoBackend, error) {
+func (d *caDevice) newVideo(tracks []MediaTrack, _ sync.Locker) (videoBackend, error) {
 	var pin runtime.Pinner
 	defer pin.Unpin()
 	ct, free := cTracks(tracks, &pin)
