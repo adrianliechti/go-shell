@@ -44,7 +44,7 @@ func main() {
 	out := flag.String("out", "", "output directory (default <package>/build/bin)")
 	goos := flag.String("os", runtime.GOOS, "target platform: darwin or windows")
 	arch := flag.String("arch", "", "target GOARCH (default: arm64 on darwin, the host arch on windows)")
-	minos := flag.String("minos", "12.0", "macOS deployment target")
+	minos := flag.String("minos", "14.0", "macOS deployment target")
 	flag.Parse()
 
 	if *name == "" {

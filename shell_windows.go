@@ -151,6 +151,11 @@ func run(opts Options) error {
 		defer f.destroy()
 	}
 
+	if opts.Renderer != nil {
+		opts.Renderer.attach(newDCDevice(hwnd))
+		defer opts.Renderer.detach()
+	}
+
 	w.Navigate(opts.URL)
 	reveal.arm(w)
 

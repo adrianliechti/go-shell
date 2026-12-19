@@ -5,6 +5,8 @@
 #include <string.h>
 
 extern void shellFolderPicked(char *path, uintptr_t ctx);
+extern void shellAttachRenderer(uintptr_t ctx, void *webView);
+extern void shellDetachRenderer(uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
 extern void shellDrainWindowRequests(int stopping);
 void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView);
@@ -56,6 +58,7 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property(strong) WKWebView *webView;
 @property(strong) NSMutableDictionary<NSString *, NSNumber *> *commandStates;
 @property BOOL closed;
+@property uintptr_t rendererContext;
 
 @end
 
@@ -171,6 +174,10 @@ static ShellApp *gApp;
         return;
     }
     self.closed = YES;
+    if (self.rendererContext) {
+        shellDetachRenderer(self.rendererContext);
+        self.rendererContext = 0;
+    }
 
     [self.webView removeObserver:self forKeyPath:@"title" context:ShellTitleContext];
     // The content controller holds its message handlers strongly, this
@@ -812,7 +819,8 @@ void ShellRun(
     int controlsOffsetY,
     const char *shellEnvironment,
     const char *fileMenu,
-    uintptr_t shutdownContext
+    uintptr_t shutdownContext,
+    uintptr_t rendererContext
 ) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -852,7 +860,11 @@ void ShellRun(
         }
         BuildMenu(app, customFileItems);
 
-        [app openWindowWithURL:app.baseURL];
+        ShellWindow *first = [app openWindowWithURL:app.baseURL];
+        if (first && rendererContext) {
+            first.rendererContext = rendererContext;
+            shellAttachRenderer(rendererContext, (__bridge void *)first.webView);
+        }
         [NSApp activateIgnoringOtherApps:YES];
 
         [NSApp run];

@@ -6,7 +6,7 @@ package shell
 #include <stdlib.h>
 #include <stdint.h>
 
-void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext);
+void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t rendererContext);
 void ShellPickFolder(const char *title, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
 int ShellOpenWindow(const char *url);
@@ -76,6 +76,13 @@ func run(opts Options) error {
 	windowQueue.Unlock()
 	defer shellDrainWindowRequests(1)
 
+	var rendererHandle cgo.Handle
+	if opts.Renderer != nil {
+		rendererHandle = cgo.NewHandle(opts.Renderer)
+		defer rendererHandle.Delete()
+		defer opts.Renderer.detach()
+	}
+
 	C.ShellRun(
 		url,
 		title,
@@ -92,6 +99,7 @@ func run(opts Options) error {
 		environment,
 		menu,
 		C.uintptr_t(shutdownHandle),
+		C.uintptr_t(rendererHandle),
 	)
 	return nil
 }
