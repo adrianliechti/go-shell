@@ -88,7 +88,21 @@ type Options struct {
 	// commands in their web title bar.
 	FileMenu []MenuItem
 
+	// Tray adds an icon to the macOS menu bar or the Windows notification
+	// area that opens a popover with one of the app's pages. With a tray the
+	// app keeps running after its last window closes, until the user quits it
+	// or the app calls Quit.
+	Tray *TrayOptions
+
+	// Hidden starts the app without a window, only its tray icon; ShowWindow
+	// or NewWindow opens one later. It requires Tray and cannot be combined
+	// with Renderer, which belongs to the initial window.
+	Hidden bool
+
 	shutdown func()
+
+	// trayURL is the popover's address: the start address with Tray.Params.
+	trayURL string
 }
 
 func (opts *Options) prepareShutdown() {
@@ -117,6 +131,23 @@ func Run(opts Options) error {
 
 	if opts.Height <= 0 {
 		opts.Height = 800
+	}
+
+	if opts.Tray != nil {
+		tray := *opts.Tray // validate fills defaults; keep the caller's copy
+		opts.Tray = &tray
+	}
+
+	if err := opts.Tray.validate(); err != nil {
+		return err
+	}
+
+	if opts.Hidden && opts.Tray == nil {
+		return errors.New("shell: Hidden requires Tray")
+	}
+
+	if opts.Hidden && opts.Renderer != nil {
+		return errors.New("shell: Renderer requires the initial window, which Hidden omits")
 	}
 
 	var serveErr chan error
@@ -154,6 +185,16 @@ func Run(opts Options) error {
 
 	case opts.URL == "":
 		return errors.New("shell: URL or Handler is required")
+	}
+
+	if opts.Tray != nil {
+		trayURL, err := windowURL(opts.URL, opts.Tray.Params)
+
+		if err != nil {
+			return err
+		}
+
+		opts.trayURL = trayURL
 	}
 
 	opts.prepareShutdown()

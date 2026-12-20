@@ -20,6 +20,12 @@ func newWindow(map[string]string) error {
 	return errors.ErrUnsupported
 }
 
+func showWindow(map[string]string) error {
+	return errors.ErrUnsupported
+}
+
+func quit() {}
+
 func writeClipboard(clipboardData) error { return errors.ErrUnsupported }
 
 func readClipboard() (clipboardData, error) { return clipboardData{}, errors.ErrUnsupported }

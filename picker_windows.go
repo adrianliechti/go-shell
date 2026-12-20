@@ -74,24 +74,33 @@ func (o *comObject) call(slot int, args ...uintptr) uintptr {
 	return r
 }
 
-// Dispatch runs the modal loop on the WebView2 UI thread.
+// runDialog runs the modal loop on the UI thread, owned by the window in
+// front; with no window open (only a tray) the dialog has no owner.
 func runDialog[T any](fn func(uintptr) (T, error)) (T, error) {
-	viewMu.Lock()
-	w := view
-	viewMu.Unlock()
-	if w == nil {
-		var zero T
-		return zero, errWindowNotRunning
-	}
 	type result struct {
 		value T
 		err   error
 	}
 	ch := make(chan result, 1)
-	w.Dispatch(func() {
-		value, err := fn(uintptr(w.Window()))
-		ch <- result{value, err}
+	queued := dispatchTask(task{
+		run: func() {
+			var owner uintptr
+			if a := theApp; a != nil {
+				if sw := a.frontWindow(); sw != nil {
+					owner = sw.hwnd
+				}
+			}
+			value, err := fn(owner)
+			ch <- result{value, err}
+		},
+		cancel: func() {
+			ch <- result{err: errWindowNotRunning}
+		},
 	})
+	if !queued {
+		var zero T
+		return zero, errWindowNotRunning
+	}
 	r := <-ch
 	return r.value, r.err
 }

@@ -21,7 +21,7 @@ static void *ShellTitleContext = &ShellTitleContext;
 
 // ShellApp is the application delegate. It holds what all windows share — the
 // options, the menu and the downloads — and quits the app.
-@interface ShellApp : NSObject <NSApplicationDelegate, WKDownloadDelegate>
+@interface ShellApp : NSObject <NSApplicationDelegate, NSWindowDelegate, WKDownloadDelegate>
 
 @property(strong) NSURL *baseURL;
 @property(copy) NSString *title;
@@ -44,7 +44,20 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property uintptr_t shutdownContext;
 @property BOOL shutdownStarted;
 
+// The tray: a menu bar item whose panel shows one of the app's pages. With a
+// tray the app outlives its windows, and shows in the Dock only while one is
+// open.
+@property(strong) NSStatusItem *statusItem;
+@property(strong) NSPanel *trayPanel;
+@property(strong) ShellWindow *trayView;
+@property(strong) id trayLocalMonitor;
+@property(strong) id trayGlobalMonitor;
+@property CGFloat trayMaxHeight;
+
 - (ShellWindow *)openWindowWithURL:(NSURL *)url;
+- (void)showWindowWithURL:(NSURL *)url;
+- (void)closeTray;
+- (void)fitTrayToHeight:(CGFloat)height;
 - (ShellWindow *)activeWindow;
 - (BOOL)isAppURL:(NSURL *)url;
 - (void)showCommandStatesOf:(ShellWindow *)window;
@@ -67,12 +80,35 @@ static void *ShellTitleContext = &ShellTitleContext;
 // The application delegate lives for the whole run: NSApp.delegate is weak.
 static ShellApp *gApp;
 
+// ShellTrayPanel is the borderless panel under the menu bar item. Borderless
+// windows refuse key status by default, which would keep keyboard input from
+// its page.
+@interface ShellTrayPanel : NSPanel
+@end
+
+@implementation ShellTrayPanel
+
+- (BOOL)canBecomeKeyWindow {
+    return YES;
+}
+
+@end
+
 @implementation ShellWindow
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     if ([message.name isEqualToString:@"shellTitleBar"]) {
         [self publishTitleBarMetrics];
+        return;
+    }
+
+    if ([message.name isEqualToString:@"shellTray"]) {
+        if ([message.body isKindOfClass:[NSNumber class]]) {
+            [self.app fitTrayToHeight:[message.body doubleValue]];
+        } else if ([message.body isEqual:@"close"]) {
+            [self.app closeTray];
+        }
         return;
     }
 
@@ -190,14 +226,31 @@ static ShellApp *gApp;
 
     if (!self.app.shutdownStarted) {
         [self.app showCommandStatesOf:self.app.activeWindow];
+        if (self.app.statusItem != nil && self.app.activeWindow == nil) {
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        }
         // Keep the window in the registry until AppKit finishes closing it.
         // ShellRun also releases the registry if the event loop exits first.
         __weak ShellWindow *closing = self;
         dispatch_async(dispatch_get_main_queue(), ^{
             ShellWindow *window = closing;
             [window.app.windows removeObjectIdenticalTo:window];
+            [window releaseViews];
         });
     }
+}
+
+// releaseViews lets the closed window and its web view (and with it the web
+// content process) go even while AppKit still references this controller:
+// an app with a tray outlives its windows.
+- (void)releaseViews {
+    self.webView.UIDelegate = nil;
+    self.webView.navigationDelegate = nil;
+    [self.webView removeFromSuperview];
+    self.window.contentView = nil;
+    self.window.delegate = nil;
+    self.webView = nil;
+    self.window = nil;
 }
 
 // The window takes its page's title, so the Window menu tells windows apart.
@@ -377,6 +430,16 @@ static ShellApp *gApp;
 @implementation ShellApp
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    return self.statusItem == nil;
+}
+
+// Opening the app again (Finder, Spotlight, the Dock) while only its tray is
+// left brings back a window.
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
+    if (self.statusItem != nil && !visible && !self.shutdownStarted) {
+        [self showWindowWithURL:self.baseURL];
+        return NO;
+    }
     return YES;
 }
 
@@ -406,6 +469,10 @@ static ShellApp *gApp;
 
     self.shutdownStarted = YES;
     shellDrainWindowRequests(1);
+    [self closeTray];
+    // Not visible = NO: AppKit saves that as the user hiding the item, so it
+    // would stay hidden on the next launch.
+    self.statusItem.button.enabled = NO;
     for (ShellWindow *window in self.windows) {
         [window.window orderOut:nil];
     }
@@ -480,6 +547,53 @@ static ShellApp *gApp;
     }];
 }
 
+// webViewFor: creates the web view of a window or the tray panel: the
+// controller answers its dialogs and navigations and receives command states.
+- (WKWebView *)webViewFor:(ShellWindow *)controller frame:(NSRect)frame environment:(NSString *)environment {
+    WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+
+    if (self.debug) {
+        [configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
+    }
+
+    WKWebView *webView = [[WKWebView alloc] initWithFrame:frame configuration:configuration];
+
+    // Draw the window background instead of white until the page paints.
+    @try {
+        [webView setValue:@NO forKey:@"drawsBackground"];
+    } @catch (NSException *exception) {
+    }
+
+    if (@available(macOS 13.3, *)) {
+        webView.inspectable = self.debug;
+    }
+
+    controller.webView = webView;
+    controller.commandStates = [NSMutableDictionary dictionary];
+    webView.UIDelegate = controller;
+    webView.navigationDelegate = controller;
+
+    NSString *commandStateScript = @"window.addEventListener('shell:command-state',(event)=>{"
+        "const state=event.detail;"
+        "if(!state||typeof state.command!=='string'||typeof state.enabled!=='boolean')return;"
+        "window.webkit.messageHandlers.shellCommandState.postMessage(state);"
+    "});";
+    WKUserContentController *userContent = webView.configuration.userContentController;
+    if (environment.length > 0) {
+        [userContent addUserScript:[[WKUserScript alloc]
+            initWithSource:environment
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+            forMainFrameOnly:YES]];
+    }
+    [userContent addScriptMessageHandler:controller name:@"shellCommandState"];
+    [userContent addUserScript:[[WKUserScript alloc]
+        initWithSource:commandStateScript
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES]];
+
+    return webView;
+}
+
 - (ShellWindow *)openWindowWithURL:(NSURL *)url {
     ShellWindow *from = self.activeWindow;
 
@@ -532,63 +646,30 @@ static ShellApp *gApp;
         [window cascadeTopLeftFromPoint:next];
     }
 
-    WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
-
-    if (self.debug) {
-        [configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
-    }
-
-    WKWebView *webView = [[WKWebView alloc] initWithFrame:frame configuration:configuration];
-
-    // Draw the window background instead of white until the page paints.
-    @try {
-        [webView setValue:@NO forKey:@"drawsBackground"];
-    } @catch (NSException *exception) {
-    }
-
-    if (@available(macOS 13.3, *)) {
-        webView.inspectable = self.debug;
-    }
-
     ShellWindow *controller = [ShellWindow new];
     controller.app = self;
     controller.window = window;
-    controller.webView = webView;
-    controller.commandStates = [NSMutableDictionary dictionary];
-
     window.delegate = controller;
-    webView.UIDelegate = controller;
-    webView.navigationDelegate = controller;
 
-    NSString *commandStateScript = @"window.addEventListener('shell:command-state',(event)=>{"
-        "const state=event.detail;"
-        "if(!state||typeof state.command!=='string'||typeof state.enabled!=='boolean')return;"
-        "window.webkit.messageHandlers.shellCommandState.postMessage(state);"
-    "});";
+    WKWebView *webView = [self webViewFor:controller frame:frame environment:self.shellEnvironment];
     WKUserContentController *userContent = webView.configuration.userContentController;
-    if (self.shellEnvironment.length > 0) {
-        [userContent addUserScript:[[WKUserScript alloc]
-            initWithSource:self.shellEnvironment
-            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-            forMainFrameOnly:YES]];
-    }
     if (self.titleBarOverlay) {
         ShellConfigureTitleBar(window, webView);
-    }
-    [userContent addScriptMessageHandler:controller name:@"shellCommandState"];
-    if (self.titleBarOverlay) {
         [userContent addScriptMessageHandler:controller name:@"shellTitleBar"];
     }
-    [userContent addUserScript:[[WKUserScript alloc]
-        initWithSource:commandStateScript
-        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-        forMainFrameOnly:YES]];
 
     [webView addObserver:controller forKeyPath:@"title" options:0 context:ShellTitleContext];
     [self.windows addObject:controller];
 
     window.contentView = webView;
     [webView loadRequest:[NSURLRequest requestWithURL:url]];
+
+    // A tray app joins the Dock and app switcher while it has a window.
+    if (self.statusItem != nil) {
+        [self closeTray];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
+    }
 
     [window makeKeyAndOrderFront:nil];
 
@@ -601,6 +682,250 @@ static ShellApp *gApp;
     }
 
     return controller;
+}
+
+// showWindowWithURL: brings the window in front back, or opens one.
+- (void)showWindowWithURL:(NSURL *)url {
+    ShellWindow *front = self.activeWindow;
+    if (front == nil) {
+        [self openWindowWithURL:url];
+        return;
+    }
+
+    [self closeTray];
+    [NSApp unhide:nil];
+    if (front.window.miniaturized) {
+        [front.window deminiaturize:nil];
+    }
+    [NSApp activateIgnoringOtherApps:YES];
+    [front.window makeKeyAndOrderFront:nil];
+}
+
+#pragma mark - Tray
+
+// A rounded mask for the panel's material; the cap insets keep the corners
+// when it stretches.
+static NSImage *TrayMask(CGFloat radius) {
+    CGFloat edge = radius * 2 + 1;
+    NSImage *mask = [NSImage imageWithSize:NSMakeSize(edge, edge) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [NSColor.blackColor setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius] fill];
+        return YES;
+    }];
+    mask.capInsets = NSEdgeInsetsMake(radius, radius, radius, radius);
+    mask.resizingMode = NSImageResizingModeStretch;
+    return mask;
+}
+
+- (void)installTrayWithURL:(NSURL *)url
+                      icon:(NSData *)iconData
+                   tooltip:(NSString *)tooltip
+                      size:(NSSize)size
+               environment:(NSString *)environment {
+    NSImage *icon = [[NSImage alloc] initWithData:iconData];
+    if (icon == nil || icon.size.height <= 0) {
+        return;
+    }
+
+    // Menu bar items are 18 points tall; a 36 pixel PNG stays sharp at 2x.
+    icon.size = NSMakeSize(18 * icon.size.width / icon.size.height, 18);
+    icon.template = YES;
+
+    self.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    NSStatusBarButton *button = self.statusItem.button;
+    button.image = icon;
+    button.toolTip = tooltip;
+    button.target = self;
+    button.action = @selector(toggleTray:);
+    // Like a menu, open on mouse down.
+    [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
+
+    // A non-activating panel takes the keyboard without activating the app,
+    // so the app the user came from keeps its focus once the panel closes.
+    NSRect frame = NSMakeRect(0, 0, size.width, size.height);
+    ShellTrayPanel *panel = [[ShellTrayPanel alloc] initWithContentRect:frame
+                                                              styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                                backing:NSBackingStoreBuffered
+                                                                  defer:NO];
+    panel.releasedWhenClosed = NO;
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.hidesOnDeactivate = NO;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                               NSWindowCollectionBehaviorFullScreenAuxiliary |
+                               NSWindowCollectionBehaviorTransient |
+                               NSWindowCollectionBehaviorIgnoresCycle;
+    panel.delegate = self;
+
+    // The menu material shows through wherever the page leaves its
+    // background transparent.
+    CGFloat radius = 12;
+    NSVisualEffectView *background = [[NSVisualEffectView alloc] initWithFrame:frame];
+    background.material = NSVisualEffectMaterialMenu;
+    background.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    background.state = NSVisualEffectStateActive;
+    background.maskImage = TrayMask(radius);
+
+    ShellWindow *controller = [ShellWindow new];
+    controller.app = self;
+    controller.window = panel; // the page's dialogs become sheets on the panel
+
+    WKWebView *webView = [self webViewFor:controller frame:frame environment:environment];
+    webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    webView.wantsLayer = YES;
+    webView.layer.cornerRadius = radius;
+    webView.layer.masksToBounds = YES;
+    [background addSubview:webView];
+    panel.contentView = background;
+
+    // Like a menu, the panel fits its page's height up to the configured
+    // size (the root element's box is the content's height, not the
+    // viewport's), and Escape closes it unless the page handled the key.
+    NSString *trayScript = @"(()=>{"
+        "const post=(message)=>window.webkit.messageHandlers.shellTray.postMessage(message);"
+        "let last=0;"
+        "const report=()=>{"
+            "const height=Math.ceil(document.documentElement.getBoundingClientRect().height);"
+            "if(height>0&&height!==last){last=height;post(height);}"
+        "};"
+        "const observe=()=>new ResizeObserver(report).observe(document.documentElement);"
+        "if(document.documentElement)observe();else document.addEventListener('readystatechange',observe,{once:true});"
+        "window.addEventListener('keydown',(event)=>{"
+            "if(event.key==='Escape')setTimeout(()=>{if(!event.defaultPrevented)post('close');});"
+        "});"
+    "})();";
+    WKUserContentController *userContent = webView.configuration.userContentController;
+    [userContent addScriptMessageHandler:controller name:@"shellTray"];
+    [userContent addUserScript:[[WKUserScript alloc]
+        initWithSource:trayScript
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES]];
+
+    self.trayPanel = panel;
+    self.trayView = controller;
+    self.trayMaxHeight = size.height;
+
+    // Load now, so the page is ready the first time the panel opens.
+    [webView loadRequest:[NSURLRequest requestWithURL:url]];
+}
+
+- (void)fitTrayToHeight:(CGFloat)height {
+    if (self.trayPanel == nil || height <= 0) {
+        return;
+    }
+
+    height = MIN(height, self.trayMaxHeight);
+    NSRect frame = self.trayPanel.frame;
+    if (frame.size.height == height) {
+        return;
+    }
+
+    // Keep the top edge under the menu bar.
+    frame.origin.y += frame.size.height - height;
+    frame.size.height = height;
+    [self.trayPanel setFrame:frame display:self.trayPanel.visible];
+    [self.trayPanel invalidateShadow];
+}
+
+// On recent macOS the menu bar item's clicks reach the app like clicks
+// elsewhere on screen, so the close triggers below skip them and leave the
+// item's action to toggle the panel.
+- (BOOL)pointerOnTrayItem {
+    NSStatusBarButton *button = self.statusItem.button;
+    NSWindow *bar = button.window;
+    if (bar == nil) {
+        return NO;
+    }
+    NSRect item = [bar convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    return NSMouseInRect(NSEvent.mouseLocation, item, NO);
+}
+
+- (void)toggleTray:(id)sender {
+    if (self.trayPanel.visible) {
+        [self closeTray];
+    } else {
+        [self openTray];
+    }
+}
+
+- (void)openTray {
+    if (self.shutdownStarted || self.trayPanel == nil) {
+        return;
+    }
+
+    // Like a menu: left-aligned under the item, kept on its screen.
+    NSStatusBarButton *button = self.statusItem.button;
+    NSWindow *bar = button.window;
+    NSRect anchor = [bar convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    NSRect visible = (bar.screen ?: NSScreen.mainScreen).visibleFrame;
+    NSSize size = self.trayPanel.frame.size;
+    CGFloat margin = 6;
+    CGFloat x = MAX(NSMinX(visible) + margin, MIN(NSMinX(anchor), NSMaxX(visible) - size.width - margin));
+    CGFloat y = MIN(NSMinY(anchor), NSMaxY(visible)) - margin - size.height;
+    [self.trayPanel setFrameOrigin:NSMakePoint(x, y)];
+    [self.trayPanel makeKeyAndOrderFront:nil];
+    // The web view sits inside the material view, so the panel would keep the
+    // keyboard itself.
+    [self.trayPanel makeFirstResponder:self.trayView.webView];
+
+    // The button drops its highlight when the click ends; set it after.
+    [self performSelector:@selector(highlightTray) withObject:nil afterDelay:0];
+
+    __weak ShellApp *weakSelf = self;
+    self.trayGlobalMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown
+                                                                    handler:^(NSEvent *event) {
+        ShellApp *app = weakSelf;
+        if (![app pointerOnTrayItem]) {
+            [app closeTray];
+        }
+    }];
+    self.trayLocalMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+                                                                  handler:^NSEvent *(NSEvent *event) {
+        ShellApp *app = weakSelf;
+        if ([app windowFor:event.window] != nil) {
+            [app closeTray];
+        }
+        return event;
+    }];
+}
+
+- (void)highlightTray {
+    if (self.trayPanel.visible) {
+        self.statusItem.button.highlighted = YES;
+    }
+}
+
+- (void)closeTray {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(highlightTray) object:nil];
+    if (self.trayGlobalMonitor != nil) {
+        [NSEvent removeMonitor:self.trayGlobalMonitor];
+        self.trayGlobalMonitor = nil;
+    }
+    if (self.trayLocalMonitor != nil) {
+        [NSEvent removeMonitor:self.trayLocalMonitor];
+        self.trayLocalMonitor = nil;
+    }
+    if (self.trayPanel.visible) {
+        [self.trayPanel orderOut:nil];
+    }
+    self.statusItem.button.highlighted = NO;
+}
+
+// The panel closes when another window takes the keyboard, such as the
+// app the user switches to.
+- (void)windowDidResignKey:(NSNotification *)notification {
+    if (notification.object != self.trayPanel || self.trayPanel.attachedSheet != nil) {
+        return;
+    }
+
+    // A click on the menu bar item toggles the panel itself.
+    if (NSEvent.pressedMouseButtons != 0 && [self pointerOnTrayItem]) {
+        return;
+    }
+
+    [self closeTray];
 }
 
 #pragma mark - Downloads
@@ -852,6 +1177,24 @@ int ShellOpenWindow(const char *url) {
     return [gApp openWindowWithURL:target] != nil;
 }
 
+// Called on the main thread while draining window requests.
+int ShellShowWindow(const char *url) {
+    NSString *address = [NSString stringWithUTF8String:url];
+    NSURL *target = address ? [NSURL URLWithString:address] : nil;
+
+    if (gApp.shutdownStarted || target == nil || ![gApp isAppURL:target]) {
+        return 0;
+    }
+    [gApp showWindowWithURL:target];
+    return 1;
+}
+
+void ShellQuit(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSApp terminate:nil];
+    });
+}
+
 void ShellRun(
     const char *url,
     const char *title,
@@ -868,11 +1211,20 @@ void ShellRun(
     const char *shellEnvironment,
     const char *fileMenu,
     uintptr_t shutdownContext,
-    uintptr_t rendererContext
+    uintptr_t rendererContext,
+    const char *trayURL,
+    const void *trayIcon,
+    int trayIconLength,
+    const char *trayTooltip,
+    int trayWidth,
+    int trayHeight,
+    const char *trayEnvironment,
+    int hidden
 ) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        // Without a window, only the menu bar item shows.
+        [NSApp setActivationPolicy:hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
 
         ShellApp *app = [ShellApp new];
         app.baseURL = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
@@ -908,12 +1260,22 @@ void ShellRun(
         }
         BuildMenu(app, customFileItems);
 
-        ShellWindow *first = [app openWindowWithURL:app.baseURL];
-        if (first && rendererContext) {
-            first.rendererContext = rendererContext;
-            shellAttachRenderer(rendererContext, (__bridge void *)first.webView);
+        if (trayURL != NULL && trayIcon != NULL && trayIconLength > 0) {
+            [app installTrayWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:trayURL]]
+                               icon:[NSData dataWithBytes:trayIcon length:trayIconLength]
+                            tooltip:[NSString stringWithUTF8String:trayTooltip]
+                               size:NSMakeSize(trayWidth, trayHeight)
+                        environment:[NSString stringWithUTF8String:trayEnvironment]];
         }
-        [NSApp activateIgnoringOtherApps:YES];
+
+        if (!hidden) {
+            ShellWindow *first = [app openWindowWithURL:app.baseURL];
+            if (first && rendererContext) {
+                first.rendererContext = rendererContext;
+                shellAttachRenderer(rendererContext, (__bridge void *)first.webView);
+            }
+            [NSApp activateIgnoringOtherApps:YES];
+        }
 
         [NSApp run];
 
@@ -925,6 +1287,16 @@ void ShellRun(
             }
         }
         [app.windows removeAllObjects];
+        [app closeTray];
+        if (app.trayView != nil) {
+            if (@available(macOS 11.0, *)) {
+                [app.trayView.webView.configuration.userContentController removeAllScriptMessageHandlers];
+            }
+            [app.trayPanel close];
+        }
+        if (app.statusItem != nil) {
+            [NSStatusBar.systemStatusBar removeStatusItem:app.statusItem];
+        }
         NSApp.delegate = nil;
         gApp = nil;
     }

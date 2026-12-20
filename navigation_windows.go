@@ -4,14 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"reflect"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
 	webview2 "github.com/jchv/go-webview2"
-	"github.com/jchv/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 )
 
@@ -27,25 +25,13 @@ const (
 	newWindowPutHandled          = 6
 )
 
-// webViewCore is the only adapter to go-webview2's private browser field. The
-// pinned wrapper exposes neither its Chromium instance nor navigation events.
-// Check the field and concrete type before accessing it, so an incompatible
-// dependency update returns an error instead of interpreting an unknown layout.
-// All subsequent access uses the exported controller and stable COM interfaces.
+// webViewCore returns the web view's ICoreWebView2. All access after
+// webViewChromium uses the exported controller and stable COM interfaces.
 func webViewCore(w webview2.WebView) (*comObject, error) {
-	v := reflect.ValueOf(w)
-	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		return nil, errors.New("unsupported WebView2 wrapper")
+	chromium, err := webViewChromium(w)
+	if err != nil {
+		return nil, err
 	}
-	browser := v.Elem().FieldByName("browser")
-	if !browser.IsValid() || browser.Kind() != reflect.Interface || browser.IsNil() {
-		return nil, errors.New("WebView2 wrapper has no browser")
-	}
-	browser = browser.Elem()
-	if browser.Type() != reflect.TypeFor[*edge.Chromium]() || browser.IsNil() {
-		return nil, errors.New("unsupported WebView2 browser")
-	}
-	chromium := (*edge.Chromium)(browser.UnsafePointer())
 	controller := chromium.GetController()
 	if controller == nil {
 		return nil, errors.New("WebView2 controller is not initialized")
@@ -65,12 +51,13 @@ func webViewCore(w webview2.WebView) (*comObject, error) {
 // Native events cover ordinary links, forms, JS navigation and redirects;
 // NewWindowRequested also covers window.open, named targets and middle-clicks.
 // Only top-level navigation is intercepted, leaving embedded content alone.
-func installNavigationPolicy(w webview2.WebView, base *url.URL) (func(), error) {
+// Its work runs through dispatch, after the event returns.
+func installNavigationPolicy(w webview2.WebView, base *url.URL, dispatch func(func())) (func(), error) {
 	core, err := webViewCore(w)
 	if err != nil {
 		return nil, err
 	}
-	stop, err := subscribeNavigation(core, base, w.Dispatch, w.Navigate, openExternalURL)
+	stop, err := subscribeNavigation(core, base, dispatch, w.Navigate, openExternalURL)
 	if err != nil {
 		core.call(comRelease)
 		return nil, err

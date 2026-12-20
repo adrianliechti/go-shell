@@ -11,7 +11,7 @@ func TestShutdownRejectsPendingAndNewWindows(t *testing.T) {
 	// No AppKit event loop is running. Shutdown must finish both requests.
 	var results []<-chan error
 	for range 2 {
-		result, err := enqueueWindow(nil)
+		result, err := enqueueWindow(nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -29,7 +29,7 @@ func TestShutdownRejectsPendingAndNewWindows(t *testing.T) {
 			t.Fatal("shutdown left a window request pending")
 		}
 	}
-	if _, err := enqueueWindow(nil); err != errWindowNotRunning {
+	if _, err := enqueueWindow(nil, false); err != errWindowNotRunning {
 		t.Errorf("new window during shutdown returned %v, want %v", err, errWindowNotRunning)
 	}
 }

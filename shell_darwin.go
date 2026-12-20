@@ -7,11 +7,13 @@ package shell
 #include <stdlib.h>
 #include <stdint.h>
 
-void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t rendererContext);
+void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t rendererContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden);
 void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
 int ShellOpenWindow(const char *url);
+int ShellShowWindow(const char *url);
+void ShellQuit(void);
 */
 import "C"
 
@@ -26,6 +28,7 @@ import (
 
 type windowRequest struct {
 	address string
+	show    bool // bring an open window to the front instead
 	result  chan error
 }
 
@@ -79,6 +82,36 @@ func run(opts Options) error {
 	windowQueue.Unlock()
 	defer shellDrainWindowRequests(1)
 
+	var (
+		trayURL, trayTooltip, trayEnvironment *C.char
+		trayIcon                              unsafe.Pointer
+		trayWidth, trayHeight                 int
+	)
+	if opts.Tray != nil {
+		trayURL = C.CString(opts.trayURL)
+		defer C.free(unsafe.Pointer(trayURL))
+
+		tooltip := opts.Tray.Tooltip
+		if tooltip == "" {
+			tooltip = opts.Title
+		}
+		trayTooltip = C.CString(tooltip)
+		defer C.free(unsafe.Pointer(trayTooltip))
+
+		// The panel's page has no title bar to draw into.
+		trayEnvironment = C.CString(shellEnvironmentScript("macos", false))
+		defer C.free(unsafe.Pointer(trayEnvironment))
+
+		trayIcon = C.CBytes(opts.Tray.Icon)
+		defer C.free(trayIcon)
+
+		trayWidth, trayHeight = opts.Tray.Width, opts.Tray.Height
+	}
+	hidden := C.int(0)
+	if opts.Hidden {
+		hidden = 1
+	}
+
 	var rendererHandle cgo.Handle
 	if opts.Renderer != nil {
 		rendererHandle = cgo.NewHandle(opts.Renderer)
@@ -103,19 +136,39 @@ func run(opts Options) error {
 		menu,
 		C.uintptr_t(shutdownHandle),
 		C.uintptr_t(rendererHandle),
+		trayURL,
+		trayIcon,
+		C.int(len(opts.Tray.icon())),
+		trayTooltip,
+		C.int(trayWidth),
+		C.int(trayHeight),
+		trayEnvironment,
+		hidden,
 	)
 	return nil
 }
 
 func newWindow(params map[string]string) error {
-	result, err := enqueueWindow(params)
+	result, err := enqueueWindow(params, false)
 	if err != nil {
 		return err
 	}
 	return <-result
 }
 
-func enqueueWindow(params map[string]string) (<-chan error, error) {
+func showWindow(params map[string]string) error {
+	result, err := enqueueWindow(params, true)
+	if err != nil {
+		return err
+	}
+	return <-result
+}
+
+func quit() {
+	C.ShellQuit()
+}
+
+func enqueueWindow(params map[string]string, show bool) (<-chan error, error) {
 	windowQueue.Lock()
 	defer windowQueue.Unlock()
 	if windowQueue.startURL == "" {
@@ -128,7 +181,7 @@ func enqueueWindow(params map[string]string) (<-chan error, error) {
 	}
 
 	result := make(chan error, 1)
-	windowQueue.pending = append(windowQueue.pending, windowRequest{address: address, result: result})
+	windowQueue.pending = append(windowQueue.pending, windowRequest{address: address, show: show, result: result})
 	if len(windowQueue.pending) == 1 {
 		C.ShellScheduleNewWindows()
 	}
@@ -150,14 +203,20 @@ func shellDrainWindowRequests(stopping C.int) {
 			request.result <- errWindowNotRunning
 			continue
 		}
-		request.result <- openWindow(request.address)
+		request.result <- openWindow(request.address, request.show)
 	}
 }
 
-func openWindow(address string) error {
+func openWindow(address string, show bool) error {
 	u := C.CString(address)
 	defer C.free(unsafe.Pointer(u))
-	if C.ShellOpenWindow(u) == 0 {
+	var ok C.int
+	if show {
+		ok = C.ShellShowWindow(u)
+	} else {
+		ok = C.ShellOpenWindow(u)
+	}
+	if ok == 0 {
 		return errors.New("shell: could not open window")
 	}
 	return nil

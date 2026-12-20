@@ -255,22 +255,22 @@ func newWindowReveal(hwnd uintptr) *windowReveal {
 
 // arm starts the fail-open timeout immediately before navigation. Starting it
 // any earlier could consume the timeout while native window setup is still in
-// progress.
-func (r *windowReveal) arm(w webview2.WebView) {
+// progress. dispatch runs work on the UI thread.
+func (r *windowReveal) arm(w webview2.WebView, dispatch func(func())) {
 	if r.hwnd == 0 || r.done.Load() {
 		return
 	}
 
 	r.timerMu.Lock()
 	r.timeoutTimer = time.AfterFunc(revealTimeout, func() {
-		w.Dispatch(r.reveal)
+		dispatch(r.reveal)
 	})
 	r.timerMu.Unlock()
 
-	r.scheduleProbe(w)
+	r.scheduleProbe(w, dispatch)
 }
 
-func (r *windowReveal) scheduleProbe(w webview2.WebView) {
+func (r *windowReveal) scheduleProbe(w webview2.WebView, dispatch func(func())) {
 	r.timerMu.Lock()
 	defer r.timerMu.Unlock()
 
@@ -279,13 +279,13 @@ func (r *windowReveal) scheduleProbe(w webview2.WebView) {
 	}
 
 	r.probeTimer = time.AfterFunc(revealProbeInterval, func() {
-		w.Dispatch(func() {
+		dispatch(func() {
 			if r.done.Load() {
 				return
 			}
 
 			w.Eval(revealScript)
-			r.scheduleProbe(w)
+			r.scheduleProbe(w, dispatch)
 		})
 	})
 }

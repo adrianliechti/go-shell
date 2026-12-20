@@ -40,17 +40,16 @@ func clipboardFormats() ([clipCount]uintptr, error) {
 	return formats, nil
 }
 
-// Keep the clipboard open on one thread, with a real window as owner.
+// Keep the clipboard open on one thread, with a real window as owner: the
+// hidden app window, which exists even while no window is open.
 func withClipboard(fn func() error) error {
-	viewMu.Lock()
-	w := view
-	viewMu.Unlock()
-	if w == nil {
+	owner := appWindow()
+	if owner == 0 {
 		return errWindowNotRunning
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if r, _, err := procOpenClipboard.Call(uintptr(w.Window())); r == 0 {
+	if r, _, err := procOpenClipboard.Call(owner); r == 0 {
 		return err
 	}
 	defer procCloseClipboard.Call()

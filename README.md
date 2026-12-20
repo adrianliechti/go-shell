@@ -109,11 +109,11 @@ can read them from `location.search`. The shell reserves `shell_token`.
 err := shell.NewWindow(map[string]string{"document": "notes.md"})
 ```
 
-On macOS, `NewWindow` returns when the native window opens, or returns an error
-if the app is shutting down. All windows share the app's handler and session.
-The app quits when the last window closes. Each window takes its page's
-`<title>` for the Window menu. On Windows, `NewWindow` returns
-`errors.ErrUnsupported`.
+`NewWindow` returns when the native window opens, or returns an error if the
+app is shutting down. All windows share the app's handler and session. Without
+a tray (below) the app quits when the last window closes. On macOS each window
+takes its page's `<title>` for the Window menu; on Windows windows are titled
+`Title`.
 
 `TitleBar.Overlay` lets the page draw where the title bar would be, so a tab
 strip or toolbar can sit in the window chrome itself. Mark drag regions in CSS
@@ -193,6 +193,43 @@ session cookie, and requests without it are rejected with 401. Other local
 processes and web pages in browsers (CSRF, DNS rebinding) cannot reach the
 handler — but this also means the app's URL is not usable in an outside
 browser. With `URL`, protecting the server is the caller's responsibility.
+
+### Menu bar and tray
+
+`Tray` puts an icon in the macOS menu bar or the Windows notification area.
+Clicking it toggles a popover: a web view of the app's address with
+`Tray.Params` added to its query, so the handler can serve a menu page. The
+popover stays loaded while hidden and opens instantly; its page sees
+`visibilitychange` and can refresh then. It closes on a click elsewhere, on
+Escape (unless the page handles the key with `preventDefault`), and when the
+app opens or shows a window.
+
+```go
+err := shell.Run(shell.Options{
+	Title:   "Example",
+	Handler: mux,
+
+	Tray: &shell.TrayOptions{
+		Icon:   icon, // template PNG, 36x36
+		Params: map[string]string{"tray": "1"},
+		Width:  340,
+		Height: 560,
+	},
+})
+```
+
+The icon is a template: only its alpha channel counts. macOS tints it for the
+menu bar; Windows draws it white on a dark taskbar and black on a light one.
+The popover is `Width` wide and as tall as the page's root element, up to
+`Height`; a longer page scrolls. On macOS the menu material shows through a
+transparent page background.
+
+With a tray the app keeps running after its last window closes, and on macOS
+its Dock icon shows only while a window is open. `Hidden` starts with the icon
+alone. `ShowWindow(params)` brings the front window forward, restoring it if
+minimized, or opens one with `params` when none is open; on macOS reopening
+the app from the Dock or Finder does the same. `Quit` closes the windows, runs
+`OnShutdown` and ends the app.
 
 ## Native drawing surfaces
 
