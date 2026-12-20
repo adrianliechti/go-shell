@@ -301,7 +301,12 @@ go tool appbundle -name App -id com.example.app -description "..." -company "...
 
 - On macOS it assembles `App.app`: binary, generated Info.plist, `icon.icns`
   rendered from the PNG, ad-hoc code signature. It targets macOS 14 and
-  later (`-minos`).
+  later (`-minos`). The icon gets the shape of macOS icons: the rounded
+  square of Apple's icon grid over a soft shadow. A PNG whose visible part
+  fills a square (a full-bleed image, or a rounded square of its own)
+  becomes its face; any other, such as a glyph on a transparent background,
+  goes on a light face, with the padding it has. Windows uses the PNG as it
+  is.
 - `-microphone "reason"` adds the macOS microphone usage description an app
   needs before it sets `Options.Microphone`; without it macOS denies capture.
 - On Windows (or with `-os windows`) it builds `App.exe` (windowsgui): a
