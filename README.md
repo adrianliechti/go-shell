@@ -225,6 +225,13 @@ On macOS, `Key` uses Command as the primary modifier; `Shift`, `Alt`, and
 commands. Windows applications own their title-bar menu and keyboard commands;
 the published insets let that UI avoid the native window controls.
 
+The View menu's Actual Size, Zoom In and Zoom Out zoom the web view. An app
+that zooms its content itself, such as a browser zooming the page it shows
+but not its toolbar, sets `ZoomCommands`: the items then dispatch
+`shell:command` events with `"actual-size"`, `"zoom-in"` and `"zoom-out"`.
+On Windows the web view then leaves Ctrl with +, − or 0 and with the mouse
+wheel to the page.
+
 With `Handler`, the loopback listener is guarded by a per-run random token:
 the window's first navigation exchanges it for an HttpOnly, SameSite=Strict
 session cookie, and requests without it are rejected with 401. Other local

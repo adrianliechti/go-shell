@@ -143,6 +143,18 @@ func (a *winApp) newWebView(width, height int, overlay bool) (*shellWindow, erro
 	}
 	sw.chromium = chromium
 
+	if a.opts.ZoomCommands {
+		// The app zooms its content: Ctrl with +, - or 0 and with the
+		// mouse wheel reach the page.
+		settings, err := chromium.GetSettings()
+		if err == nil {
+			err = settings.PutIsZoomControlEnabled(false)
+		}
+		if err != nil {
+			return fail(fmt.Errorf("shell: configure Windows zoom: %w", err))
+		}
+	}
+
 	takeDispatched, err := webViewDispatchQueue(w)
 	if err != nil {
 		return fail(fmt.Errorf("shell: configure Windows web view: %w", err))

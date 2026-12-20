@@ -90,6 +90,14 @@ type Options struct {
 	// commands in their web title bar.
 	FileMenu []MenuItem
 
+	// ZoomCommands is for an app that zooms its content itself. The View
+	// menu's Actual Size, Zoom In and Zoom Out dispatch "shell:command"
+	// events on window, with detail "actual-size", "zoom-in" and
+	// "zoom-out", rather than zoom the web view. On Windows the web view
+	// does not zoom by itself: the page gets Ctrl with +, - or 0 and Ctrl
+	// with the mouse wheel.
+	ZoomCommands bool
+
 	// Tray adds an icon to the macOS menu bar or the Windows notification
 	// area that opens a popover with one of the app's pages. With a tray the
 	// app keeps running after its last window closes, until the user quits it

@@ -37,6 +37,8 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property NSInteger controlsOffsetX;
 @property NSInteger controlsOffsetY;
 @property(copy) NSString *shellEnvironment;
+// zoomCommands: the View menu's zoom items are the app's commands.
+@property BOOL zoomCommands;
 @property(strong) NSMutableArray<ShellWindow *> *windows;
 @property(weak) ShellWindow *lastKeyWindow;
 @property(strong) NSMutableDictionary<NSString *, NSMenuItem *> *commandItems;
@@ -160,7 +162,10 @@ static ShellApp *gApp;
 // AppKit routes menu actions through the focused window's responder chain.
 
 - (void)shellPerformCommand:(NSMenuItem *)sender {
-    NSString *command = sender.representedObject;
+    [self dispatchCommand:sender.representedObject];
+}
+
+- (void)dispatchCommand:(NSString *)command {
     if (command.length == 0) {
         return;
     }
@@ -184,14 +189,26 @@ static ShellApp *gApp;
 }
 
 - (void)shellZoomIn:(id)sender {
+    if (self.app.zoomCommands) {
+        [self dispatchCommand:@"zoom-in"];
+        return;
+    }
     self.webView.pageZoom = MIN(self.webView.pageZoom * 1.1, 3.0);
 }
 
 - (void)shellZoomOut:(id)sender {
+    if (self.app.zoomCommands) {
+        [self dispatchCommand:@"zoom-out"];
+        return;
+    }
     self.webView.pageZoom = MAX(self.webView.pageZoom / 1.1, 0.5);
 }
 
 - (void)shellActualSize:(id)sender {
+    if (self.app.zoomCommands) {
+        [self dispatchCommand:@"actual-size"];
+        return;
+    }
     self.webView.pageZoom = 1.0;
 }
 
@@ -1310,7 +1327,8 @@ void ShellRun(
     int trayWidth,
     int trayHeight,
     const char *trayEnvironment,
-    int hidden
+    int hidden,
+    int zoomCommands
 ) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -1331,6 +1349,7 @@ void ShellRun(
         app.controlsOffsetX = controlsOffsetX;
         app.controlsOffsetY = controlsOffsetY;
         app.shellEnvironment = shellEnvironment != NULL ? [NSString stringWithUTF8String:shellEnvironment] : nil;
+        app.zoomCommands = zoomCommands ? YES : NO;
         app.windows = [NSMutableArray array];
         app.commandItems = [NSMutableDictionary dictionary];
         app.commandDefaults = [NSMutableDictionary dictionary];

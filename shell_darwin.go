@@ -7,7 +7,7 @@ package shell
 #include <stdlib.h>
 #include <stdint.h>
 
-void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t windowContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden);
+void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t windowContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden, int zoomCommands);
 void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
@@ -113,6 +113,10 @@ func run(opts Options) error {
 	if opts.Hidden {
 		hidden = 1
 	}
+	zoomCommands := C.int(0)
+	if opts.ZoomCommands {
+		zoomCommands = 1
+	}
 
 	// The initial window's hooks go with it; Run releases the renderer of a
 	// window that did not open.
@@ -146,6 +150,7 @@ func run(opts Options) error {
 		C.int(trayHeight),
 		trayEnvironment,
 		hidden,
+		zoomCommands,
 	)
 	return nil
 }
