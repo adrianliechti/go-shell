@@ -485,10 +485,14 @@ static ShellApp *gApp;
     uintptr_t shutdownContext = self.shutdownContext;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         shellShutdown(shutdownContext);
-        dispatch_async(dispatch_get_main_queue(), ^{
+        // Reply through the run loop, not the main queue: terminate: may run
+        // in a block on that queue, which then stays busy until this reply.
+        CFRunLoopRef main = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
             [NSApp replyToApplicationShouldTerminate:NO];
             [self stopRunLoop];
         });
+        CFRunLoopWakeUp(main);
     });
 
     return NSTerminateLater;
@@ -1190,9 +1194,9 @@ int ShellShowWindow(const char *url) {
 }
 
 void ShellQuit(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [NSApp terminate:nil];
-    });
+    // Not in a block on the main queue: terminate: waits for the shutdown,
+    // and the queue would stay blocked all that time.
+    [NSApp performSelectorOnMainThread:@selector(terminate:) withObject:nil waitUntilDone:NO];
 }
 
 void ShellRun(
