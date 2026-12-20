@@ -339,7 +339,7 @@ func (a *winApp) handleRequest(r windowRequest) error {
 	a.hidePopover()
 
 	if r.show {
-		if sw := a.frontWindow(); sw != nil {
+		if sw := a.showTarget(); sw != nil {
 			sw.bringToFront()
 			return nil
 		}
@@ -347,6 +347,20 @@ func (a *winApp) handleRequest(r windowRequest) error {
 
 	_, err := a.openWindow(r.address, r.hooks)
 	return err
+}
+
+// showTarget skips auxiliary windows only for ShowWindow. They still
+// receive commands and dialogs when in front.
+func (a *winApp) showTarget() *shellWindow {
+	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.auxiliary {
+		return sw
+	}
+	for i := len(a.windows) - 1; i >= 0; i-- {
+		if sw := a.windows[i]; !sw.closed && !sw.auxiliary {
+			return sw
+		}
+	}
+	return nil
 }
 
 // frontWindow is the window the user worked with last, or the newest one.

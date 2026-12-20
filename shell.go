@@ -265,6 +265,11 @@ type WindowOptions struct {
 	// adds them.
 	Params map[string]string
 
+	// Auxiliary keeps this window separate from the main windows of a tray
+	// app. ShowWindow skips auxiliary windows even when one is in front.
+	// They still receive their own menu commands and dialogs as usual.
+	Auxiliary bool
+
 	// Renderer enables native surfaces above this window's web view, as
 	// Options.Renderer does for the initial window. A Renderer serves one
 	// open window at a time.
@@ -284,7 +289,7 @@ func OpenWindow(opts WindowOptions) error {
 		return errWindowNotRunning
 	}
 
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose}
+	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, auxiliary: opts.Auxiliary}
 	if w.renderer != nil {
 		if err := w.renderer.claim(); err != nil {
 			return err
@@ -307,9 +312,10 @@ func OpenWindow(opts WindowOptions) error {
 // windowHooks is what the Go side keeps of an open window: its renderer and
 // close callback.
 type windowHooks struct {
-	renderer *Renderer
-	onClose  func()
-	once     sync.Once
+	renderer  *Renderer
+	onClose   func()
+	auxiliary bool
+	once      sync.Once
 }
 
 func (w *windowHooks) empty() bool {

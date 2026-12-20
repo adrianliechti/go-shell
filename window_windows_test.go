@@ -2,6 +2,23 @@ package shell
 
 import "testing"
 
+func TestShowTargetSkipsAuxiliaryWindows(t *testing.T) {
+	aux := &shellWindow{auxiliary: true}
+	app := winApp{active: aux, windows: []*shellWindow{aux}}
+	if app.showTarget() != nil {
+		t.Fatal("ShowWindow should create the first main window")
+	}
+	main := &shellWindow{}
+	app.windows = append(app.windows, main, &shellWindow{auxiliary: true})
+	if app.showTarget() != main || app.frontWindow() != aux {
+		t.Fatal("ShowWindow should target the main window without redirecting other actions")
+	}
+	main.closed = true
+	if app.showTarget() != nil {
+		t.Fatal("closed window still targeted")
+	}
+}
+
 func TestCascadeRect(t *testing.T) {
 	work := rect{0, 0, 1920, 1032}
 

@@ -12,7 +12,7 @@ void ShellPickPaths(const char *title, const char *name, const char *extensions,
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
 void ShellContextMenu(const char *items, uintptr_t ctx);
-int ShellOpenWindow(const char *url, uintptr_t windowContext);
+int ShellOpenWindow(const char *url, uintptr_t windowContext, bool auxiliary);
 int ShellShowWindow(const char *url);
 void ShellQuit(void);
 */
@@ -221,7 +221,7 @@ func openWindow(address string, show bool, hooks *windowHooks) error {
 	} else {
 		// The window owns the handle from here; it deletes it as it closes.
 		handle := windowHandle(hooks)
-		ok = C.ShellOpenWindow(u, handle)
+		ok = C.ShellOpenWindow(u, handle, C.bool(hooks != nil && hooks.auxiliary))
 		if ok == 0 && handle != 0 {
 			cgo.Handle(handle).Delete()
 		}

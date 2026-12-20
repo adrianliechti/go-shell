@@ -274,8 +274,10 @@ transparent page background.
 With a tray the app keeps running after its last window closes, and on macOS
 its Dock icon shows only while a window is open. `Hidden` starts with the icon
 alone. `ShowWindow(params)` brings the front window forward, restoring it if
-minimized, or opens one with `params` when none is open; on macOS reopening
-the app from the Dock or Finder does the same. `Quit` closes the windows, runs
+minimized, or opens one with `params` when none is open. It skips windows
+opened with `WindowOptions.Auxiliary`, so a chat or inspector can stay
+open while the tray shows the main window. On macOS reopening the app
+from the Dock or Finder does the same. `Quit` closes the windows, runs
 `OnShutdown` and ends the app.
 
 ## Native drawing surfaces

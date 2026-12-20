@@ -65,9 +65,9 @@ func (t *TrayOptions) validate() error {
 	return nil
 }
 
-// ShowWindow brings the app's window to the front, or opens one at the start
-// address with params added to its query when none is open, and closes the
-// tray popover. Params only apply to a window it opens; to change what an
+// ShowWindow brings a non-auxiliary window to the front, or opens one at
+// the start address with params added to its query when none is open. It
+// closes the tray popover. Params only apply to a window it opens; to change what an
 // open window shows, tell its page over the app's own connection. Like
 // NewWindow it must be called while Run is active and never from the main
 // goroutine.

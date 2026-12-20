@@ -62,9 +62,10 @@ type shellWindow struct {
 	placementPath string
 	placement     *placementTracker
 
-	hooks   *windowHooks // the renderer and close callback, once it opened
-	popover bool
-	closed  bool
+	hooks     *windowHooks // the renderer and close callback, once it opened
+	auxiliary bool
+	popover   bool
+	closed    bool
 }
 
 // newWebView creates a web view window, cloaked until its page has painted,
@@ -235,6 +236,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		sw.cleanup = append(sw.cleanup, f.destroy)
 	}
 
+	sw.auxiliary = hooks != nil && hooks.auxiliary
 	if !hooks.empty() {
 		if hooks.renderer != nil {
 			hooks.renderer.attach(newDCDevice(hwnd))

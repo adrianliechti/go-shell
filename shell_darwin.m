@@ -73,6 +73,7 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property(strong) WKWebView *webView;
 @property(strong) NSMutableDictionary<NSString *, NSNumber *> *commandStates;
 @property BOOL closed;
+@property BOOL auxiliary;
 // hooks is the Go side's handle for the window: its renderer and close
 // callback, 0 for none.
 @property uintptr_t hooks;
@@ -692,9 +693,19 @@ static ShellApp *gApp;
     return controller;
 }
 
-// showWindowWithURL: brings the window in front back, or opens one.
+// Select a main window for ShowWindow without changing which window
+// receives commands, dialogs or placement for additional windows.
 - (void)showWindowWithURL:(NSURL *)url {
     ShellWindow *front = self.activeWindow;
+    if (front.auxiliary) {
+        front = nil;
+        for (ShellWindow *candidate in self.windows.reverseObjectEnumerator) {
+            if (!candidate.closed && !candidate.auxiliary) {
+                front = candidate;
+                break;
+            }
+        }
+    }
     if (front == nil) {
         [self openWindowWithURL:url];
         return;
@@ -1186,7 +1197,7 @@ static void ShellAdoptHooks(ShellWindow *window, uintptr_t hooks) {
 
 // Called on the main thread while draining window requests. The window
 // takes the hooks when it opens.
-int ShellOpenWindow(const char *url, uintptr_t hooks) {
+int ShellOpenWindow(const char *url, uintptr_t hooks, bool auxiliary) {
     NSString *address = [NSString stringWithUTF8String:url];
     NSURL *target = address ? [NSURL URLWithString:address] : nil;
 
@@ -1194,6 +1205,7 @@ int ShellOpenWindow(const char *url, uintptr_t hooks) {
         return 0;
     }
     ShellWindow *window = [gApp openWindowWithURL:target];
+    window.auxiliary = auxiliary;
     ShellAdoptHooks(window, hooks);
     return window != nil;
 }
