@@ -3,8 +3,9 @@
 // PNG (ideally 1024x1024):
 //
 //   - macOS: assembles <name>.app — Go binary, generated Info.plist,
-//     icon.icns rendered from the PNG, and an ad-hoc code signature
-//     (required on Apple Silicon). Must run on macOS.
+//     icon.icns rendered from the PNG in the shape of macOS icons (see
+//     macIcon), and an ad-hoc code signature (required on Apple Silicon).
+//     Must run on macOS.
 //   - Windows: builds <name>.exe (windowsgui) — a resource object (icon,
 //     per-monitor-v2 DPI manifest, version info) is generated next to the
 //     main package for the duration of the build and removed afterwards.
@@ -130,7 +131,7 @@ func bundleDarwin(name, id, pkg, version, copyright, microphone, out, arch, mino
 		log.Fatal(err)
 	}
 
-	if err := writeIcns(filepath.Join(contents, "Resources", "icon.icns"), icon); err != nil {
+	if err := writeIcns(filepath.Join(contents, "Resources", "icon.icns"), macIcon(icon)); err != nil {
 		log.Fatal(err)
 	}
 
