@@ -6,15 +6,12 @@ type TitleBarOptions struct {
 	// marked with "--shell-window-drag: drag" to move the window.
 	Overlay bool
 
-	// ControlsOffset moves the macOS traffic lights inward (positive X) and
-	// down (positive Y), in logical pixels, when Overlay is enabled. Windows
-	// keeps its caption controls at the system-defined trailing edge.
-	ControlsOffsetX int
-	ControlsOffsetY int
-
 	// Height is the height of the title-bar strip in logical pixels. It is
-	// published through window.shell and as --shell-titlebar-height. Windows
-	// also uses it to lay out the caption controls; zero uses the platform
-	// title-bar height.
+	// published through window.shell and as --shell-titlebar-height; zero
+	// uses the platform title-bar height. Windows lays out its caption
+	// controls in it. On macOS the traffic lights sit in the middle of the
+	// title bar, which macOS makes the height nearer the strip's of two: the
+	// plain title bar (about 32pt) or that of a compact toolbar (about 40pt,
+	// as Safari's compact tabs), which the window then has, empty.
 	Height int
 }

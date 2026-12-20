@@ -2,7 +2,6 @@
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
-static char shellWindowControlOriginalFrameKey;
 static char shellWindowDragHandlerKey;
 
 @interface ShellWindowDragHandler : NSObject <WKScriptMessageHandler>
@@ -65,13 +64,37 @@ static NSString *ShellTitleBarMetricsScript(void) {
     return @"window.webkit.messageHandlers.shellTitleBar.postMessage(null);";
 }
 
-void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView) {
+// ShellTitleBarHeight is the height of the window's title bar (and toolbar).
+static CGFloat ShellTitleBarHeight(NSWindow *window) {
+    [window.contentView.superview layoutSubtreeIfNeeded];
+    return NSHeight(window.frame) - NSHeight(window.contentLayoutRect);
+}
+
+// ShellConfigureTitleBar lets the page fill the title bar. macOS centers the
+// traffic lights in the title bar, and lays them out again whenever they move
+// (macOS 26), so to center them on a strip (height) taller than the title bar
+// the window gets the taller title bar of an empty compact toolbar, as
+// Safari's compact tabs, when its height is the nearer one (about 40pt on
+// macOS 26, against 32). The toolbar takes no clicks: they go to the page.
+void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView, NSInteger height) {
     window.styleMask |= NSWindowStyleMaskFullSizeContentView;
     window.titleVisibility = NSWindowTitleHidden;
     window.titlebarAppearsTransparent = YES;
     window.movableByWindowBackground = YES;
     if (@available(macOS 11.0, *)) {
         window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        if (height > 0 && window.toolbar == nil) {
+            CGFloat plain = ShellTitleBarHeight(window);
+            if (height > plain) {
+                NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"ShellTitleBar"];
+                toolbar.allowsUserCustomization = NO;
+                window.toolbar = toolbar;
+                window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+                if (fabs(height - ShellTitleBarHeight(window)) >= fabs(height - plain)) {
+                    window.toolbar = nil;
+                }
+            }
+        }
     }
 
     if (objc_getAssociatedObject(webView, &shellWindowDragHandlerKey) != nil) {
@@ -98,37 +121,6 @@ void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView) {
         initWithSource:ShellTitleBarMetricsScript()
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
         forMainFrameOnly:YES]];
-}
-
-void ShellPositionTitleBarControls(NSWindow *window, NSInteger offsetX, NSInteger offsetY) {
-    NSArray<NSNumber *> *buttonTypes = @[
-        @(NSWindowCloseButton),
-        @(NSWindowMiniaturizeButton),
-        @(NSWindowZoomButton),
-    ];
-    for (NSNumber *value in buttonTypes) {
-        NSButton *button = [window standardWindowButton:value.unsignedIntegerValue];
-        if (button == nil || button.superview == nil) {
-            continue;
-        }
-        NSValue *storedFrame = objc_getAssociatedObject(
-            button,
-            &shellWindowControlOriginalFrameKey
-        );
-        if (storedFrame == nil) {
-            storedFrame = [NSValue valueWithRect:button.frame];
-            objc_setAssociatedObject(
-                button,
-                &shellWindowControlOriginalFrameKey,
-                storedFrame,
-                OBJC_ASSOCIATION_RETAIN_NONATOMIC
-            );
-        }
-        NSRect frame = storedFrame.rectValue;
-        frame.origin.x += offsetX;
-        frame.origin.y += button.superview.isFlipped ? offsetY : -offsetY;
-        button.frame = frame;
-    }
 }
 
 void ShellPublishTitleBarMetrics(NSWindow *window, WKWebView *webView, NSInteger requestedHeight) {
@@ -160,8 +152,7 @@ void ShellPublishTitleBarMetrics(NSWindow *window, WKWebView *webView, NSInteger
         controlsHeight = MAX(controlsHeight, bottom);
     }
 
-    // Keep application controls from touching the traffic lights even when the
-    // caller nudges them inward with ControlsOffsetX.
+    // Keep application controls from touching the traffic lights.
     NSInteger left = insetLeft > 0 ? (NSInteger)ceil(insetLeft + 8.0) : 0;
     NSInteger height = requestedHeight;
 

@@ -12,8 +12,7 @@ extern void shellWindowClosed(uintptr_t ctx);
 extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
 extern void shellDrainWindowRequests(int stopping);
-void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView);
-void ShellPositionTitleBarControls(NSWindow *window, NSInteger offsetX, NSInteger offsetY);
+void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView, NSInteger height);
 void ShellPublishTitleBarMetrics(NSWindow *window, WKWebView *webView, NSInteger requestedHeight);
 
 static void *ShellTitleContext = &ShellTitleContext;
@@ -34,8 +33,6 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property BOOL microphone;
 @property BOOL titleBarOverlay;
 @property NSInteger titleBarHeight;
-@property NSInteger controlsOffsetX;
-@property NSInteger controlsOffsetY;
 @property(copy) NSString *shellEnvironment;
 // zoomCommands: the View menu's zoom items are the app's commands.
 @property BOOL zoomCommands;
@@ -145,18 +142,6 @@ static ShellApp *gApp;
     ShellPublishTitleBarMetrics(self.window, self.webView, self.app.titleBarHeight);
 }
 
-- (void)positionWindowControls {
-    if (!self.app.titleBarOverlay) {
-        return;
-    }
-    ShellPositionTitleBarControls(
-        self.window,
-        self.app.controlsOffsetX,
-        self.app.controlsOffsetY
-    );
-    [self publishTitleBarMetrics];
-}
-
 #pragma mark - Menu actions
 
 // AppKit routes menu actions through the focused window's responder chain.
@@ -215,10 +200,10 @@ static ShellApp *gApp;
 #pragma mark - Window
 
 - (void)windowDidResize:(NSNotification *)notification {
-    [self positionWindowControls];
+    [self publishTitleBarMetrics];
     __weak ShellWindow *window = self;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [window positionWindowControls];
+        [window publishTitleBarMetrics];
     });
 }
 
@@ -628,8 +613,7 @@ static ShellApp *gApp;
     // Request the full-size content view up front: AppKit keeps the content
     // size when the style mask changes later, so adding it after the frame
     // autosave restored the window would shrink it by the title-bar height
-    // on every launch, and the deferred title-bar relayout would reset the
-    // window controls moved by ControlsOffsetX/Y.
+    // on every launch.
     if (self.titleBarOverlay) {
         style |= NSWindowStyleMaskFullSizeContentView;
     }
@@ -678,7 +662,7 @@ static ShellApp *gApp;
     WKWebView *webView = [self webViewFor:controller frame:frame environment:self.shellEnvironment];
     WKUserContentController *userContent = webView.configuration.userContentController;
     if (self.titleBarOverlay) {
-        ShellConfigureTitleBar(window, webView);
+        ShellConfigureTitleBar(window, webView, self.titleBarHeight);
         [userContent addScriptMessageHandler:controller name:@"shellTitleBar"];
     }
 
@@ -698,10 +682,10 @@ static ShellApp *gApp;
     [window makeKeyAndOrderFront:nil];
 
     if (self.titleBarOverlay) {
-        [controller positionWindowControls];
+        [controller publishTitleBarMetrics];
         __weak ShellWindow *opening = controller;
         dispatch_async(dispatch_get_main_queue(), ^{
-            [opening positionWindowControls];
+            [opening publishTitleBarMetrics];
         });
     }
 
@@ -1314,8 +1298,6 @@ void ShellRun(
     int microphone,
     int titleBarOverlay,
     int titleBarHeight,
-    int controlsOffsetX,
-    int controlsOffsetY,
     const char *shellEnvironment,
     const char *fileMenu,
     uintptr_t shutdownContext,
@@ -1346,8 +1328,6 @@ void ShellRun(
         app.microphone = microphone ? YES : NO;
         app.titleBarOverlay = titleBarOverlay ? YES : NO;
         app.titleBarHeight = titleBarHeight;
-        app.controlsOffsetX = controlsOffsetX;
-        app.controlsOffsetY = controlsOffsetY;
         app.shellEnvironment = shellEnvironment != NULL ? [NSString stringWithUTF8String:shellEnvironment] : nil;
         app.zoomCommands = zoomCommands ? YES : NO;
         app.windows = [NSMutableArray array];

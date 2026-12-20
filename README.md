@@ -166,8 +166,10 @@ Dragging a marked region moves the window and double-clicking it maximizes or
 restores. On Windows, right-clicking it also opens the window's system menu.
 
 The window controls retain their platform behaviour — on macOS the traffic
-lights float over the content (nudge them inward with
-`ControlsOffsetX`/`ControlsOffsetY`), and on Windows the shell draws minimize,
+lights float over the content, in the middle of the title bar (macOS keeps
+them there; a strip of about 40 points gets the taller title bar of an empty
+compact toolbar, as Safari's compact tabs, so they sit in its middle), and on
+Windows the shell draws minimize,
 maximize/restore and close at the trailing edge, including the Windows 11 Snap
 Layouts flyout. Because they sit inside the page's layout, the shell publishes
 their measured bounds plus a small safety gutter as CSS custom properties on the
