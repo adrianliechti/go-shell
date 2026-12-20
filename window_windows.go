@@ -62,9 +62,9 @@ type shellWindow struct {
 	placementPath string
 	placement     *placementTracker
 
-	renderer *Renderer
-	popover  bool
-	closed   bool
+	hooks   *windowHooks // the renderer and close callback, once it opened
+	popover bool
+	closed  bool
 }
 
 // newWebView creates a web view window, cloaked until its page has painted,
@@ -164,9 +164,10 @@ func (a *winApp) newWebView(width, height int, overlay bool) (*shellWindow, erro
 	return sw, nil
 }
 
-// openWindow opens an app window at address. The initial window gets the
-// renderer.
-func (a *winApp) openWindow(address string, initial bool) (*shellWindow, error) {
+// openWindow opens an app window at address with the Go side's hooks for it:
+// its renderer gets the window before the page loads. On an error the hooks
+// stay with the caller.
+func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, error) {
 	// Creating a web view runs a nested message loop; see drain.
 	a.creating++
 	defer func() {
@@ -222,9 +223,11 @@ func (a *winApp) openWindow(address string, initial bool) (*shellWindow, error) 
 		sw.cleanup = append(sw.cleanup, f.destroy)
 	}
 
-	if initial && a.opts.Renderer != nil {
-		a.opts.Renderer.attach(newDCDevice(hwnd))
-		sw.renderer = a.opts.Renderer
+	if !hooks.empty() {
+		if hooks.renderer != nil {
+			hooks.renderer.attach(newDCDevice(hwnd))
+		}
+		sw.hooks = hooks
 	}
 
 	a.windows = append(a.windows, sw)
@@ -267,9 +270,7 @@ func (sw *shellWindow) teardown() {
 		}
 	}
 
-	if sw.renderer != nil {
-		sw.renderer.detach()
-	}
+	sw.hooks.closed()
 
 	for i := len(sw.cleanup) - 1; i >= 0; i-- {
 		sw.cleanup[i]()

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrepareShutdownRunsCallbackOnce(t *testing.T) {
@@ -267,5 +268,79 @@ func TestProtectKeepsTheParamsOfANewWindow(t *testing.T) {
 		if location := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || location != "/?project=%2Ftmp%2Fa" {
 			t.Errorf("existing cookie %t: got %d to %q, want 303 to the window's params", cookie != nil, rec.Code, location)
 		}
+	}
+}
+
+func TestOpenWindowNeedsTheShellRunning(t *testing.T) {
+	var r Renderer
+	if err := OpenWindow(WindowOptions{Renderer: &r}); err == nil {
+		t.Fatal("OpenWindow opened a window before Run")
+	}
+	if err := r.claim(); err != nil {
+		t.Fatalf("OpenWindow kept the renderer of a window it did not open: %v", err)
+	}
+}
+
+func TestRendererServesOneWindowAtATime(t *testing.T) {
+	var r Renderer
+	if err := r.claim(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.claim(); err != errRendererInUse {
+		t.Fatalf("second window claimed the renderer: %v", err)
+	}
+	r.detach() // the first window closed
+	if err := r.claim(); err != nil {
+		t.Fatalf("renderer not free after its window closed: %v", err)
+	}
+}
+
+func TestWindowHooksRunOnceWhenTheWindowCloses(t *testing.T) {
+	var r Renderer
+	if err := r.claim(); err != nil {
+		t.Fatal(err)
+	}
+	d := new(testDevice)
+	r.attach(d, nil)
+	closed := make(chan struct{}, 2)
+	hooks := &windowHooks{renderer: &r, onClose: func() { closed <- struct{}{} }}
+	hooks.closed()
+	hooks.closed()
+	<-closed
+	select {
+	case <-closed:
+		t.Fatal("OnClose ran twice")
+	case <-time.After(10 * time.Millisecond):
+	}
+	if !d.closed {
+		t.Fatal("the window's renderer kept its device")
+	}
+	if err := r.claim(); err != nil {
+		t.Fatalf("the window's renderer was not released: %v", err)
+	}
+	var none *windowHooks
+	none.closed() // a window without hooks
+	if !none.empty() || !(&windowHooks{}).empty() {
+		t.Fatal("hooks without renderer or callback are not empty")
+	}
+}
+
+func TestShowContextMenuValidatesItems(t *testing.T) {
+	for _, items := range [][]MenuItem{
+		nil,
+		{{Title: "Copy"}},
+		{{Command: "copy"}},
+		{{Title: "Copy", Command: "copy"}, {Separator: true}, {Title: "Paste"}},
+	} {
+		if err := validateContextMenu(items); err == nil {
+			t.Errorf("accepted %+v", items)
+		}
+	}
+	items := []MenuItem{{Title: "Copy", Command: "copy"}, {Separator: true}, {Title: "Paste", Command: "paste", Disabled: true}}
+	if err := validateContextMenu(items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ShowContextMenu(items); err != errWindowNotRunning {
+		t.Fatalf("menu before Run: %v", err)
 	}
 }

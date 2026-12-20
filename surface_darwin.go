@@ -13,15 +13,15 @@ import (
 	"unsafe"
 )
 
+// shellAttachRenderer gives a window's renderer (ctx: its hooks) the
+// window's web view. The window detaches it as it closes
+// (shellWindowClosed).
+//
 //export shellAttachRenderer
 func shellAttachRenderer(ctx C.uintptr_t, webView unsafe.Pointer) {
-	r := cgo.Handle(ctx).Value().(*Renderer)
-	r.attach(&caDevice{C.ShellOverlayCreate(webView)}, nil)
-}
-
-//export shellDetachRenderer
-func shellDetachRenderer(ctx C.uintptr_t) {
-	cgo.Handle(ctx).Value().(*Renderer).detach()
+	if r := cgo.Handle(ctx).Value().(*windowHooks).renderer; r != nil {
+		r.attach(&caDevice{C.ShellOverlayCreate(webView)}, nil)
+	}
 }
 
 type caDevice struct{ overlay unsafe.Pointer }

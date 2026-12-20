@@ -73,6 +73,7 @@ type task struct {
 type windowRequest struct {
 	address string
 	show    bool
+	hooks   *windowHooks // the window's renderer and close callback
 	result  chan error
 }
 
@@ -149,15 +150,15 @@ func appWindow() uintptr {
 	return mainQueue.hwnd
 }
 
-func newWindow(params map[string]string) error {
-	return requestWindow(params, false)
+func newWindow(params map[string]string, hooks *windowHooks) error {
+	return requestWindow(params, false, hooks)
 }
 
 func showWindow(params map[string]string) error {
-	return requestWindow(params, true)
+	return requestWindow(params, true, nil)
 }
 
-func requestWindow(params map[string]string, show bool) error {
+func requestWindow(params map[string]string, show bool, hooks *windowHooks) error {
 	mainQueue.Lock()
 	hwnd := mainQueue.hwnd
 	if hwnd == 0 {
@@ -172,7 +173,7 @@ func requestWindow(params map[string]string, show bool) error {
 	}
 
 	result := make(chan error, 1)
-	mainQueue.requests = append(mainQueue.requests, windowRequest{address: address, show: show, result: result})
+	mainQueue.requests = append(mainQueue.requests, windowRequest{address: address, show: show, hooks: hooks, result: result})
 	mainQueue.Unlock()
 
 	procPostMessage.Call(hwnd, wmShellWake, 0, 0)
@@ -344,7 +345,7 @@ func (a *winApp) handleRequest(r windowRequest) error {
 		}
 	}
 
-	_, err := a.openWindow(r.address, false)
+	_, err := a.openWindow(r.address, r.hooks)
 	return err
 }
 

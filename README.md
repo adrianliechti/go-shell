@@ -115,6 +115,44 @@ a tray (below) the app quits when the last window closes. On macOS each window
 takes its page's `<title>` for the Window menu; on Windows windows are titled
 `Title`.
 
+`OpenWindow` opens one with options: its own `Renderer` for
+[native surfaces](#native-drawing-surfaces), attached before the page loads,
+and `OnClose`, which runs on a goroutine of its own after the window closed.
+Give each window an ID in its params so the handler can tell which renderer a
+request belongs to.
+
+```go
+r := new(shell.Renderer)
+renderers.Store("2", r)
+err := shell.OpenWindow(shell.WindowOptions{
+    Params:   map[string]string{"window": "2"},
+    Renderer: r,
+    OnClose:  func() { renderers.Delete("2") },
+})
+```
+
+### Context menus
+
+`ShowContextMenu` opens a native context menu at the mouse pointer and waits
+for the user, like Electron's `Menu.popup`. It returns the chosen item's
+`Command`, or `""` when the user dismissed the menu. Call it from a handler
+when the page reports a right-click, after its `contextmenu` listener let the
+event through:
+
+```go
+command, err := shell.ShowContextMenu([]shell.MenuItem{
+    {Title: "Open Link in New Window", Command: "open-window"},
+    {Title: "Copy Link Address", Command: "copy-link"},
+    {Separator: true},
+    {Title: "Paste", Command: "paste", Disabled: true},
+})
+```
+
+macOS shows an `NSMenu` in the appearance of the window under the pointer.
+Windows shows a Win32 popup menu, which Windows 11 draws with rounded corners,
+in the light or dark app theme. Items show their `Title`; `Key` and its
+modifiers are ignored. Only one menu or dialog is open at a time.
+
 `TitleBar.Overlay` lets the page draw where the title bar would be, so a tab
 strip or toolbar can sit in the window chrome itself. Mark drag regions in CSS
 while leaving interactive children unmarked:
@@ -235,6 +273,7 @@ the app from the Dock or Finder does the same. `Quit` closes the windows, runs
 
 For a chart, video player, editor or other pixel content, pass a zero-value
 `Renderer` to `Run` and create a surface once the initial window has opened.
+Further windows get their own with `OpenWindow`.
 The web view handles layout and input. Native layers display above it and
 pass pointer events through to the HTML underneath. macOS uses Core Animation
 and IOSurface. Windows uses DirectComposition and Direct3D 11. Videos
@@ -282,10 +321,11 @@ func showChart(r *shell.Renderer, img *image.RGBA, clip image.Rectangle) (*shell
   when the source size changes. Later updates can be subimages, including
   padded rows. Their rectangles select the pixels to replace. Go buffers
   can be reused when `Present` returns.
-- The renderer belongs to the initial window. Its methods are safe to call
-  from a handler or worker goroutine. If native setup fails, `NewSurface`
-  returns an error and the web app continues running. A backend error from
-  `Present` closes that surface. Closing the window releases all surfaces.
+- A renderer belongs to one window at a time: the initial window, or the one
+  `OpenWindow` opened with it. Its methods are safe to call from a handler or
+  worker goroutine. If native setup fails, `NewSurface` returns an error and
+  the web app continues running. A backend error from `Present` closes that
+  surface. Closing the window releases all surfaces.
 
 ### Video
 

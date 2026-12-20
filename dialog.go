@@ -62,7 +62,7 @@ func beginDialog() error {
 		return errWindowNotRunning
 	}
 	if !dialogMu.TryLock() {
-		return errors.New("shell: a dialog is already open")
+		return errors.New("shell: a dialog or menu is already open")
 	}
 	return nil
 }

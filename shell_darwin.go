@@ -7,11 +7,12 @@ package shell
 #include <stdlib.h>
 #include <stdint.h>
 
-void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t rendererContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden);
+void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, int controlsOffsetX, int controlsOffsetY, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t windowContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden);
 void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
-int ShellOpenWindow(const char *url);
+void ShellContextMenu(const char *items, uintptr_t ctx);
+int ShellOpenWindow(const char *url, uintptr_t windowContext);
 int ShellShowWindow(const char *url);
 void ShellQuit(void);
 */
@@ -28,7 +29,8 @@ import (
 
 type windowRequest struct {
 	address string
-	show    bool // bring an open window to the front instead
+	show    bool         // bring an open window to the front instead
+	hooks   *windowHooks // the window's renderer and close callback
 	result  chan error
 }
 
@@ -112,11 +114,11 @@ func run(opts Options) error {
 		hidden = 1
 	}
 
-	var rendererHandle cgo.Handle
+	// The initial window's hooks go with it; Run releases the renderer of a
+	// window that did not open.
+	var hooks C.uintptr_t
 	if opts.Renderer != nil {
-		rendererHandle = cgo.NewHandle(opts.Renderer)
-		defer rendererHandle.Delete()
-		defer opts.Renderer.detach()
+		hooks = windowHandle(&windowHooks{renderer: opts.Renderer})
 	}
 
 	C.ShellRun(
@@ -135,7 +137,7 @@ func run(opts Options) error {
 		environment,
 		menu,
 		C.uintptr_t(shutdownHandle),
-		C.uintptr_t(rendererHandle),
+		hooks,
 		trayURL,
 		trayIcon,
 		C.int(len(opts.Tray.icon())),
@@ -148,8 +150,8 @@ func run(opts Options) error {
 	return nil
 }
 
-func newWindow(params map[string]string) error {
-	result, err := enqueueWindow(params, false)
+func newWindow(params map[string]string, hooks *windowHooks) error {
+	result, err := enqueueWindow(params, false, hooks)
 	if err != nil {
 		return err
 	}
@@ -157,7 +159,7 @@ func newWindow(params map[string]string) error {
 }
 
 func showWindow(params map[string]string) error {
-	result, err := enqueueWindow(params, true)
+	result, err := enqueueWindow(params, true, nil)
 	if err != nil {
 		return err
 	}
@@ -168,7 +170,7 @@ func quit() {
 	C.ShellQuit()
 }
 
-func enqueueWindow(params map[string]string, show bool) (<-chan error, error) {
+func enqueueWindow(params map[string]string, show bool, hooks *windowHooks) (<-chan error, error) {
 	windowQueue.Lock()
 	defer windowQueue.Unlock()
 	if windowQueue.startURL == "" {
@@ -181,7 +183,7 @@ func enqueueWindow(params map[string]string, show bool) (<-chan error, error) {
 	}
 
 	result := make(chan error, 1)
-	windowQueue.pending = append(windowQueue.pending, windowRequest{address: address, show: show, result: result})
+	windowQueue.pending = append(windowQueue.pending, windowRequest{address: address, show: show, hooks: hooks, result: result})
 	if len(windowQueue.pending) == 1 {
 		C.ShellScheduleNewWindows()
 	}
@@ -203,23 +205,68 @@ func shellDrainWindowRequests(stopping C.int) {
 			request.result <- errWindowNotRunning
 			continue
 		}
-		request.result <- openWindow(request.address, request.show)
+		request.result <- openWindow(request.address, request.show, request.hooks)
 	}
 }
 
-func openWindow(address string, show bool) error {
+func openWindow(address string, show bool, hooks *windowHooks) error {
 	u := C.CString(address)
 	defer C.free(unsafe.Pointer(u))
 	var ok C.int
 	if show {
 		ok = C.ShellShowWindow(u)
 	} else {
-		ok = C.ShellOpenWindow(u)
+		// The window owns the handle from here; it deletes it as it closes.
+		handle := windowHandle(hooks)
+		ok = C.ShellOpenWindow(u, handle)
+		if ok == 0 && handle != 0 {
+			cgo.Handle(handle).Delete()
+		}
 	}
 	if ok == 0 {
 		return errors.New("shell: could not open window")
 	}
 	return nil
+}
+
+// windowHandle passes a window's hooks to AppKit: 0 for none.
+// shellWindowClosed deletes it.
+func windowHandle(hooks *windowHooks) C.uintptr_t {
+	if hooks.empty() {
+		return 0
+	}
+	return C.uintptr_t(cgo.NewHandle(hooks))
+}
+
+//export shellWindowClosed
+func shellWindowClosed(ctx C.uintptr_t) {
+	handle := cgo.Handle(ctx)
+	handle.Value().(*windowHooks).closed()
+	handle.Delete()
+}
+
+func contextMenu(items []MenuItem) (string, error) {
+	data, err := json.Marshal(items)
+	if err != nil {
+		return "", err
+	}
+	definitions := C.CString(string(data))
+	defer C.free(unsafe.Pointer(definitions))
+
+	ch := make(chan string, 1)
+	handle := cgo.NewHandle(ch)
+	defer handle.Delete()
+	C.ShellContextMenu(definitions, C.uintptr_t(handle))
+	return <-ch, nil
+}
+
+//export shellContextMenuDone
+func shellContextMenuDone(command *C.char, ctx C.uintptr_t) {
+	var chosen string
+	if command != nil {
+		chosen = C.GoString(command)
+	}
+	cgo.Handle(ctx).Value().(chan string) <- chosen
 }
 
 func openDialog(d fileDialog) ([]string, error) {

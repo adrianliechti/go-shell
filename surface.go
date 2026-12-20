@@ -7,15 +7,19 @@ import (
 	"sync"
 )
 
-// Renderer connects native drawing surfaces to the initial window of Run.
-// Pass a pointer to a zero value in Options.Renderer. Methods are safe to
-// call from any goroutine. A Renderer must not be copied after first use.
+// Renderer connects native drawing surfaces to one window: the initial
+// window of Run (Options.Renderer) or one that OpenWindow opens
+// (WindowOptions.Renderer). Pass a pointer to a zero value. It serves one
+// open window at a time; once that window closes, it can serve another.
+// Methods are safe to call from any goroutine. A Renderer must not be
+// copied after first use.
 type Renderer struct {
 	mu       sync.Mutex
 	device   renderDevice
 	setupErr error
 	surfaces map[*Surface]struct{}
 	videos   map[*Video]struct{}
+	claimed  bool // a window has it, or is opening with it
 }
 
 // Surface is a clipped group of image and video layers above the web
@@ -85,6 +89,19 @@ var errNoRenderer = errors.New("shell: native renderer unavailable")
 // ErrSurfaceClosed is returned by Present after the surface or its window closes.
 var ErrSurfaceClosed = errors.New("shell: surface closed")
 
+var errRendererInUse = errors.New("shell: the renderer belongs to another window")
+
+// claim reserves r for a window that is opening. detach releases it.
+func (r *Renderer) claim() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.claimed {
+		return errRendererInUse
+	}
+	r.claimed = true
+	return nil
+}
+
 func (r *Renderer) attach(d renderDevice, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -106,6 +123,7 @@ func (r *Renderer) detach() {
 		v.close()
 	}
 	r.setupErr = nil
+	r.claimed = false
 	if r.device != nil {
 		r.device.close()
 		r.device = nil

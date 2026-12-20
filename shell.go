@@ -2,8 +2,9 @@
 // (WKWebView on macOS, WebView2 on Windows 11) — a minimal shell for local
 // web apps.
 //
-// It is intentionally small: a window — more of them with NewWindow — with
-// narrowly scoped events for native shell commands and window dragging. The
+// It is intentionally small: a window — more of them with NewWindow or
+// OpenWindow — with narrowly scoped events for native shell commands, window
+// dragging and context menus (ShowContextMenu). The
 // hosted app otherwise talks to its backend over HTTP and WebSocket. Links
 // leaving the app's origin open in the default browser.
 //
@@ -48,7 +49,8 @@ type Options struct {
 	Handler http.Handler
 
 	// Renderer enables native RGBA surfaces above the initial web view.
-	// Leave nil for a web-only window.
+	// Leave nil for a web-only window. Further windows get their own with
+	// OpenWindow.
 	Renderer *Renderer
 
 	// OnShutdown runs once when the user closes the last window or quits the
@@ -150,6 +152,16 @@ func Run(opts Options) error {
 		return errors.New("shell: Renderer requires the initial window, which Hidden omits")
 	}
 
+	if opts.Renderer != nil {
+		if err := opts.Renderer.claim(); err != nil {
+			return err
+		}
+
+		// The initial window releases it when it closes; this covers a window
+		// that never opened.
+		defer opts.Renderer.detach()
+	}
+
 	var serveErr chan error
 
 	switch {
@@ -234,14 +246,84 @@ const tokenParam = "shell_token"
 // params added to its query. Supplied keys replace existing values. The shell
 // reserves shell_token. NewWindow returns when the native window opens, or
 // returns an error if the app is shutting down. Like PickFolder, it must be
-// called while Run is active and never from the main goroutine. Windows
-// returns errors.ErrUnsupported.
+// called while Run is active and never from the main goroutine.
 func NewWindow(params map[string]string) error {
+	return OpenWindow(WindowOptions{Params: params})
+}
+
+// WindowOptions configures a window that OpenWindow opens.
+type WindowOptions struct {
+	// Params are added to the query of the app's address, as NewWindow
+	// adds them.
+	Params map[string]string
+
+	// Renderer enables native surfaces above this window's web view, as
+	// Options.Renderer does for the initial window. A Renderer serves one
+	// open window at a time.
+	Renderer *Renderer
+
+	// OnClose runs on a goroutine of its own after the window closed, to
+	// release what the app keeps for the window.
+	OnClose func()
+}
+
+// OpenWindow opens another window of the running app, like NewWindow, with
+// its own renderer and close callback. The renderer is attached before the
+// page loads, so the page's requests can create surfaces. OpenWindow must be
+// called while Run is active and never from the main goroutine.
+func OpenWindow(opts WindowOptions) error {
 	if !running.Load() {
 		return errWindowNotRunning
 	}
 
-	return newWindow(params)
+	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose}
+	if w.renderer != nil {
+		if err := w.renderer.claim(); err != nil {
+			return err
+		}
+	}
+
+	// Either the window opened, and its hooks run when it closes, or it did
+	// not, and the renderer is free again.
+	if err := newWindow(opts.Params, w); err != nil {
+		if w.renderer != nil {
+			w.renderer.detach()
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// windowHooks is what the Go side keeps of an open window: its renderer and
+// close callback.
+type windowHooks struct {
+	renderer *Renderer
+	onClose  func()
+	once     sync.Once
+}
+
+func (w *windowHooks) empty() bool {
+	return w == nil || (w.renderer == nil && w.onClose == nil)
+}
+
+// closed releases the window's renderer and runs its callback, once, when
+// the window that opened with them closes.
+func (w *windowHooks) closed() {
+	if w == nil {
+		return
+	}
+
+	w.once.Do(func() {
+		if w.renderer != nil {
+			w.renderer.detach()
+		}
+
+		if w.onClose != nil {
+			go w.onClose()
+		}
+	})
 }
 
 // windowURL adds params to the query of the start address.

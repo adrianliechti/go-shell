@@ -8,7 +8,8 @@
 extern void shellPickedPath(const char *path, uintptr_t ctx);
 extern void shellMessageDone(bool ok, uintptr_t ctx);
 extern void shellAttachRenderer(uintptr_t ctx, void *webView);
-extern void shellDetachRenderer(uintptr_t ctx);
+extern void shellWindowClosed(uintptr_t ctx);
+extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
 extern void shellDrainWindowRequests(int stopping);
 void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView);
@@ -73,7 +74,9 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property(strong) WKWebView *webView;
 @property(strong) NSMutableDictionary<NSString *, NSNumber *> *commandStates;
 @property BOOL closed;
-@property uintptr_t rendererContext;
+// hooks is the Go side's handle for the window: its renderer and close
+// callback, 0 for none.
+@property uintptr_t hooks;
 
 @end
 
@@ -212,9 +215,9 @@ static ShellApp *gApp;
         return;
     }
     self.closed = YES;
-    if (self.rendererContext) {
-        shellDetachRenderer(self.rendererContext);
-        self.rendererContext = 0;
+    if (self.hooks) {
+        shellWindowClosed(self.hooks);
+        self.hooks = 0;
     }
 
     [self.webView removeObserver:self forKeyPath:@"title" context:ShellTitleContext];
@@ -1170,15 +1173,99 @@ void ShellScheduleNewWindows(void) {
     });
 }
 
-// Called on the main thread while draining window requests.
-int ShellOpenWindow(const char *url) {
+// ShellAdoptHooks gives a window that just opened the Go side's hooks: its
+// renderer gets the web view before the page loads.
+static void ShellAdoptHooks(ShellWindow *window, uintptr_t hooks) {
+    if (window == nil || hooks == 0) {
+        return;
+    }
+    window.hooks = hooks;
+    shellAttachRenderer(hooks, (__bridge void *)window.webView);
+}
+
+// Called on the main thread while draining window requests. The window
+// takes the hooks when it opens.
+int ShellOpenWindow(const char *url, uintptr_t hooks) {
     NSString *address = [NSString stringWithUTF8String:url];
     NSURL *target = address ? [NSURL URLWithString:address] : nil;
 
     if (gApp.shutdownStarted || target == nil || ![gApp isAppURL:target]) {
         return 0;
     }
-    return [gApp openWindowWithURL:target] != nil;
+    ShellWindow *window = [gApp openWindowWithURL:target];
+    ShellAdoptHooks(window, hooks);
+    return window != nil;
+}
+
+// ShellMenuChoice records the item the user picks in a context menu.
+@interface ShellMenuChoice : NSObject
+@property(copy) NSString *command;
+@end
+
+@implementation ShellMenuChoice
+- (void)choose:(NSMenuItem *)item {
+    self.command = item.representedObject;
+}
+@end
+
+// ShellContextMenu pops up a menu at the mouse pointer, in the window
+// beneath it, as Electron's Menu.popup does, and reports the chosen item's
+// command (NULL when dismissed).
+void ShellContextMenu(const char *items, uintptr_t ctx) {
+    NSData *data = [[NSString stringWithUTF8String:items] dataUsingEncoding:NSUTF8StringEncoding];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if (gApp.shutdownStarted || ![parsed isKindOfClass:[NSArray class]]) {
+            shellContextMenuDone(NULL, ctx);
+            return;
+        }
+
+        ShellMenuChoice *choice = [ShellMenuChoice new];
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+        menu.autoenablesItems = NO;
+        for (id value in parsed) {
+            if (![value isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            NSDictionary *definition = value;
+            if ([definition[@"separator"] boolValue]) {
+                [menu addItem:[NSMenuItem separatorItem]];
+                continue;
+            }
+            NSString *title = definition[@"title"];
+            NSString *command = definition[@"command"];
+            if (![title isKindOfClass:[NSString class]] || ![command isKindOfClass:[NSString class]]) {
+                continue;
+            }
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(choose:) keyEquivalent:@""];
+            item.target = choice;
+            item.representedObject = command;
+            item.enabled = ![definition[@"disabled"] boolValue];
+            [menu addItem:item];
+        }
+
+        // Anchored to the web view under the pointer, the menu takes its
+        // window's appearance; elsewhere it opens in screen coordinates.
+        NSPoint location = [NSEvent mouseLocation];
+        NSInteger number = [NSWindow windowNumberAtPoint:location belowWindowWithWindowNumber:0];
+        ShellWindow *under = [gApp windowFor:[NSApp windowWithWindowNumber:number]];
+        NSView *view = under.webView;
+        if (view != nil) {
+            location = [view convertPoint:[under.window convertPointFromScreen:location] fromView:nil];
+        }
+        BOOL picked = [menu popUpMenuPositioningItem:nil atLocation:location inView:view];
+
+        // The item's action arrives as tracking ends; should it come later,
+        // it is queued ahead of this report.
+        void (^report)(void) = ^{
+            shellContextMenuDone(choice.command.UTF8String, ctx);
+        };
+        if (picked && choice.command == nil) {
+            dispatch_async(dispatch_get_main_queue(), report);
+        } else {
+            report();
+        }
+    });
 }
 
 // Called on the main thread while draining window requests.
@@ -1215,7 +1302,7 @@ void ShellRun(
     const char *shellEnvironment,
     const char *fileMenu,
     uintptr_t shutdownContext,
-    uintptr_t rendererContext,
+    uintptr_t windowContext,
     const char *trayURL,
     const void *trayIcon,
     int trayIconLength,
@@ -1274,9 +1361,10 @@ void ShellRun(
 
         if (!hidden) {
             ShellWindow *first = [app openWindowWithURL:app.baseURL];
-            if (first && rendererContext) {
-                first.rendererContext = rendererContext;
-                shellAttachRenderer(rendererContext, (__bridge void *)first.webView);
+            if (first) {
+                ShellAdoptHooks(first, windowContext);
+            } else if (windowContext) {
+                shellWindowClosed(windowContext);
             }
             [NSApp activateIgnoringOtherApps:YES];
         }

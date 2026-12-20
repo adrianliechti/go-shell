@@ -16,8 +16,12 @@ func messageDialog(string, string, bool) (bool, error) {
 	return false, errors.ErrUnsupported
 }
 
-func newWindow(map[string]string) error {
+func newWindow(map[string]string, *windowHooks) error {
 	return errors.ErrUnsupported
+}
+
+func contextMenu([]MenuItem) (string, error) {
+	return "", errors.ErrUnsupported
 }
 
 func showWindow(map[string]string) error {
