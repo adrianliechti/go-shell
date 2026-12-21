@@ -20,14 +20,14 @@ func TestMacIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		minos           string
-		fullBleed, icns bool
-		layers          int
+		name      string
+		fullBleed bool
+		layers    int
 	}{
-		{"14.0", true, true, 1},
-		{"26.0", false, false, 2},
+		{"full-bleed", true, 1},
+		{"glyph", false, 2},
 	} {
-		t.Run(tc.minos, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			src := image.NewRGBA(image.Rect(0, 0, 128, 128))
 			r := src.Bounds()
 			if !tc.fullBleed {
@@ -35,18 +35,14 @@ func TestMacIcons(t *testing.T) {
 			}
 			draw.Draw(src, r, image.NewUniform(color.RGBA{0x40, 0x80, 0xc0, 0xff}), image.Point{}, draw.Src)
 			dir := t.TempDir()
-			if err := writeMacIcons(dir, tc.minos, src); err != nil {
+			if err := writeMacIcons(dir, src); err != nil {
 				t.Fatal(err)
-			}
-			_, err := os.Stat(filepath.Join(dir, "icon.icns"))
-			if (tc.icns && err != nil) || (!tc.icns && !os.IsNotExist(err)) {
-				t.Fatalf("icon.icns: %v, expected present=%t", err, tc.icns)
 			}
 			path := filepath.Join(dir, "Assets.car")
 			if info, err := os.Stat(path); err != nil || info.Size() == 0 {
 				t.Fatalf("missing or empty catalog: %v", err)
 			}
-			if needsICNS(strings.TrimSpace(string(host))) {
+			if !supportedMinos(strings.TrimSpace(string(host))) {
 				return
 			}
 			if out, err := exec.Command("assetutil", "-Z", path).CombinedOutput(); err != nil {

@@ -226,9 +226,7 @@ static ShellApp *gApp;
     [self.webView removeObserver:self forKeyPath:@"title" context:ShellTitleContext];
     // The content controller holds its message handlers strongly, this
     // window among them.
-    if (@available(macOS 11.0, *)) {
-        [self.webView.configuration.userContentController removeAllScriptMessageHandlers];
-    }
+    [self.webView.configuration.userContentController removeAllScriptMessageHandlers];
 
     if (!self.app.shutdownStarted) {
         [self.app showCommandStatesOf:self.app.activeWindow];
@@ -406,7 +404,7 @@ static ShellApp *gApp;
     requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
                           initiatedByFrame:(WKFrameInfo *)frame
                                       type:(WKMediaCaptureType)type
-                           decisionHandler:(void (^)(WKPermissionDecision decision))decisionHandler API_AVAILABLE(macos(12.0)) {
+                           decisionHandler:(void (^)(WKPermissionDecision decision))decisionHandler {
     NSURL *base = self.app.baseURL;
     NSInteger port = base.port ? base.port.integerValue : 0;
     BOOL appOrigin = [origin.protocol isEqualToString:base.scheme] &&
@@ -574,9 +572,7 @@ static ShellApp *gApp;
     } @catch (NSException *exception) {
     }
 
-    if (@available(macOS 13.3, *)) {
-        webView.inspectable = self.debug;
-    }
+    webView.inspectable = self.debug;
 
     controller.webView = webView;
     controller.commandStates = [NSMutableDictionary dictionary];
@@ -1128,15 +1124,13 @@ void ShellPickPaths(const char *title, const char *name, const char *extensions,
             panel = open;
         }
         if (message.length) panel.message = message;
-        if (@available(macOS 11.0, *)) {
-            NSMutableArray<UTType *> *types = [NSMutableArray array];
-            for (NSString *ext in [suffixes componentsSeparatedByString:@","]) {
-                if (!ext.length) continue;
-                UTType *type = [UTType typeWithFilenameExtension:ext];
-                if (type) [types addObject:type];
-            }
-            if (types.count) panel.allowedContentTypes = types;
+        NSMutableArray<UTType *> *types = [NSMutableArray array];
+        for (NSString *ext in [suffixes componentsSeparatedByString:@","]) {
+            if (!ext.length) continue;
+            UTType *type = [UTType typeWithFilenameExtension:ext];
+            if (type) [types addObject:type];
         }
+        if (types.count) panel.allowedContentTypes = types;
 
         void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
             if (response == NSModalResponseOK) {
@@ -1392,9 +1386,7 @@ void ShellRun(
         [app.windows removeAllObjects];
         [app closeTray];
         if (app.trayView != nil) {
-            if (@available(macOS 11.0, *)) {
-                [app.trayView.webView.configuration.userContentController removeAllScriptMessageHandlers];
-            }
+            [app.trayView.webView.configuration.userContentController removeAllScriptMessageHandlers];
             [app.trayPanel close];
         }
         if (app.statusItem != nil) {

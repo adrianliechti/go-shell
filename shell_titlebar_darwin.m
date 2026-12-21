@@ -81,18 +81,16 @@ void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView, NSInteger heig
     window.titleVisibility = NSWindowTitleHidden;
     window.titlebarAppearsTransparent = YES;
     window.movableByWindowBackground = YES;
-    if (@available(macOS 11.0, *)) {
-        window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
-        if (height > 0 && window.toolbar == nil) {
-            CGFloat plain = ShellTitleBarHeight(window);
-            if (height > plain) {
-                NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"ShellTitleBar"];
-                toolbar.allowsUserCustomization = NO;
-                window.toolbar = toolbar;
-                window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
-                if (fabs(height - ShellTitleBarHeight(window)) >= fabs(height - plain)) {
-                    window.toolbar = nil;
-                }
+    window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    if (height > 0 && window.toolbar == nil) {
+        CGFloat plain = ShellTitleBarHeight(window);
+        if (height > plain) {
+            NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"ShellTitleBar"];
+            toolbar.allowsUserCustomization = NO;
+            window.toolbar = toolbar;
+            window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+            if (fabs(height - ShellTitleBarHeight(window)) >= fabs(height - plain)) {
+                window.toolbar = nil;
             }
         }
     }

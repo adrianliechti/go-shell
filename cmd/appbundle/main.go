@@ -3,9 +3,8 @@
 // PNG (ideally 1024x1024):
 //
 //   - macOS: assembles <name>.app — Go binary, generated Info.plist,
-//     an adaptive app icon (plus icon.icns for deployments before macOS
-//     26), and an ad-hoc code signature (required on Apple Silicon).
-//     Must run on macOS.
+//     an adaptive app icon, and an ad-hoc code signature (required on
+//     Apple Silicon). Targets macOS 26 and later. Must run on macOS.
 //   - Windows: builds <name>.exe (windowsgui) — a resource object (icon,
 //     per-monitor-v2 DPI manifest, version info) is generated next to the
 //     main package for the duration of the build and removed afterwards.
@@ -30,7 +29,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/adrianliechti/go-shell/internal/icns"
 	"github.com/adrianliechti/go-shell/internal/iconcar"
 	"github.com/adrianliechti/go-shell/internal/winres"
 )
@@ -48,7 +46,7 @@ func main() {
 	out := flag.String("out", "", "output directory (default <package>/build/bin)")
 	goos := flag.String("os", runtime.GOOS, "target platform: darwin or windows")
 	arch := flag.String("arch", "", "target GOARCH (default: arm64 on darwin, the host arch on windows)")
-	minos := flag.String("minos", "14.0", "macOS deployment target")
+	minos := flag.String("minos", "26.0", "macOS deployment target, 26.0 or later")
 	flag.Parse()
 
 	if *name == "" {
@@ -79,6 +77,10 @@ func main() {
 
 		if *arch == "" {
 			*arch = "arm64"
+		}
+
+		if !supportedMinos(*minos) {
+			log.Fatalf("-minos %s: go-shell apps require macOS 26.0 or later", *minos)
 		}
 
 		bundleDarwin(*name, *id, *pkg, *version, *copyright, *microphone, *out, *arch, *minos, img)
@@ -134,7 +136,7 @@ func bundleDarwin(name, id, pkg, version, copyright, microphone, out, arch, mino
 		log.Fatal(err)
 	}
 
-	if err := writeMacIcons(filepath.Join(contents, "Resources"), minos, icon); err != nil {
+	if err := writeMacIcons(filepath.Join(contents, "Resources"), icon); err != nil {
 		log.Fatal(err)
 	}
 
@@ -143,25 +145,21 @@ func bundleDarwin(name, id, pkg, version, copyright, microphone, out, arch, mino
 	log.Printf("built %s", app)
 }
 
-func needsICNS(minos string) bool {
+// The layered Assets.car icon is the only icon a bundle carries, and
+// macOS reads it from 26 on.
+func supportedMinos(minos string) bool {
 	major, _, _ := strings.Cut(minos, ".")
 	n, err := strconv.Atoi(major)
-	return err != nil || n < 26
+	return err == nil && n >= 26
 }
 
-func writeMacIcons(dir, minos string, src image.Image) error {
+func writeMacIcons(dir string, src image.Image) error {
 	art, fullBleed := macArtwork(src)
 	catalog, err := iconcar.Encode(art, fullBleed)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Assets.car"), catalog, 0o644); err != nil {
-		return err
-	}
-	if needsICNS(minos) {
-		return writeIcns(filepath.Join(dir, "icon.icns"), macIcon(art, fullBleed))
-	}
-	return nil
+	return os.WriteFile(filepath.Join(dir, "Assets.car"), catalog, 0o644)
 }
 
 func buildWindows(name, pkg, description, company, out, arch string, icon image.Image) {
@@ -205,12 +203,6 @@ func buildWindows(name, pkg, description, company, out, arch string, icon image.
 
 func plist(name, id, version, minos, copyright, microphone string) []byte {
 	optional := ""
-
-	if needsICNS(minos) {
-		optional += `        <key>CFBundleIconFile</key>
-        <string>icon</string>
-`
-	}
 
 	if copyright != "" {
 		optional += fmt.Sprintf(`        <key>NSHumanReadableCopyright</key>
@@ -281,21 +273,6 @@ func loadIcon(path string) image.Image {
 	}
 
 	return img
-}
-
-func writeIcns(path string, img image.Image) error {
-	f, err := os.Create(path)
-
-	if err != nil {
-		return err
-	}
-
-	if err := icns.Encode(f, img); err != nil {
-		f.Close()
-		return err
-	}
-
-	return f.Close()
 }
 
 func hostWindowsArch() string {

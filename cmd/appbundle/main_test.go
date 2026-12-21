@@ -7,18 +7,22 @@ import (
 )
 
 func TestIconMetadata(t *testing.T) {
-	for _, tc := range []struct {
-		minos string
-		icns  bool
-	}{
-		{"14.0", true}, {"15.6.1", true}, {"26", false}, {"26.0", false}, {"27.3", false},
+	data := plist("Example", "com.example.app", "1", "26.0", "", "")
+	if !bytes.Contains(data, []byte("<key>CFBundleIconName</key>\n        <string>AppIcon</string>")) {
+		t.Error("missing AppIcon name")
+	}
+	if bytes.Contains(data, []byte("<key>CFBundleIconFile</key>")) {
+		t.Error("unexpected icon.icns reference")
+	}
+}
+
+func TestSupportedMinos(t *testing.T) {
+	for minos, want := range map[string]bool{
+		"14.0": false, "15.6.1": false, "25.9": false, "": false, "x": false,
+		"26": true, "26.0": true, "27.3": true,
 	} {
-		data := plist("Example", "com.example.app", "1", tc.minos, "", "")
-		if !bytes.Contains(data, []byte("<key>CFBundleIconName</key>\n        <string>AppIcon</string>")) {
-			t.Errorf("target %s: missing AppIcon name", tc.minos)
-		}
-		if bytes.Contains(data, []byte("<key>CFBundleIconFile</key>")) != tc.icns {
-			t.Errorf("target %s: want icon.icns present=%t", tc.minos, tc.icns)
+		if got := supportedMinos(minos); got != want {
+			t.Errorf("supportedMinos(%q) = %t, want %t", minos, got, want)
 		}
 	}
 }
@@ -31,7 +35,7 @@ func TestPlistMetadataRoundTrip(t *testing.T) {
 		copyright, microphone := optional.copyright, optional.microphone
 		t.Run(copyright, func(t *testing.T) {
 			name := `Research & Notes <desktop> "edition"`
-			id, version, minos := "com.example.a&b", "1.0<2", "12.0&later"
+			id, version, minos := "com.example.a&b", "1.0<2", "26.0&later"
 			var decoded struct {
 				Dict struct {
 					Elements []struct {
