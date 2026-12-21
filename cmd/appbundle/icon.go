@@ -7,30 +7,39 @@ import (
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/vector"
+
+	"github.com/adrianliechti/go-shell/internal/iconcar"
 )
 
 // The macOS icon grid: icons are drawn on a canvas of 1024 pixels, in a
 // rounded square of 824 centered on it, over a soft shadow.
 const (
-	iconSize = 1024
+	iconSize = iconcar.Size
 	iconGrid = 824
 )
 
-// macIcon puts an app icon into the shape of macOS icons: the rounded
-// square (a superellipse) of the icon grid, over a shadow. An icon whose
-// visible part fills a square, a full-bleed image or a rounded square of
-// its own, becomes the face of the shape; any other, such as a glyph on a
-// transparent background, is drawn on a light face, its canvas scaled to
-// the shape's square (the padding it has stays).
-func macIcon(src image.Image) *image.RGBA {
+// macArtwork normalizes the PNG once for both formats. A square design
+// already supplies the face of the icon. For a glyph, preserve its padding
+// and transparency so macOS can draw the background separately.
+func macArtwork(src image.Image) (*image.RGBA, bool) {
 	canvas := image.NewRGBA(image.Rect(0, 0, iconSize, iconSize))
 	draw.CatmullRom.Scale(canvas, canvas.Bounds(), src, src.Bounds(), draw.Src, nil)
+	r, fullBleed := filled(canvas)
+	if fullBleed && r != canvas.Bounds() {
+		cropped := image.NewRGBA(canvas.Bounds())
+		draw.CatmullRom.Scale(cropped, cropped.Bounds(), canvas, r, draw.Src, nil)
+		return cropped, true
+	}
+	return canvas, fullBleed
+}
 
+// macIcon draws the flattened icon for macOS versions before 26.
+func macIcon(canvas *image.RGBA, fullBleed bool) *image.RGBA {
 	o := (iconSize - iconGrid) / 2
 	grid := image.Rect(o, o, o+iconGrid, o+iconGrid)
 	face := image.NewRGBA(canvas.Bounds())
-	if r, ok := filled(canvas); ok {
-		draw.CatmullRom.Scale(face, grid, canvas, r, draw.Src, nil)
+	if fullBleed {
+		draw.CatmullRom.Scale(face, grid, canvas, canvas.Bounds(), draw.Src, nil)
 	} else {
 		// a light gradient, from top to bottom, and the glyph on it
 		for y := grid.Min.Y; y < grid.Max.Y; y++ {

@@ -387,14 +387,16 @@ tool github.com/adrianliechti/go-shell/cmd/appbundle
 go tool appbundle -name App -id com.example.app -description "..." -company "..." -copyright "..." -package ./app -version 1.2.3
 ```
 
-- On macOS it assembles `App.app`: binary, generated Info.plist, `icon.icns`
-  rendered from the PNG, ad-hoc code signature. It targets macOS 14 and
-  later (`-minos`). The icon gets the shape of macOS icons: the rounded
-  square of Apple's icon grid over a soft shadow. A PNG whose visible part
-  fills a square (a full-bleed image, or a rounded square of its own)
-  becomes its face; any other, such as a glyph on a transparent background,
-  goes on a light face, with the padding it has. Windows uses the PNG as it
-  is.
+- On macOS it builds and ad-hoc signs `App.app`. On macOS 26 and later,
+  Finder and the Dock render its layered icon from `Assets.car` using the
+  system icon style. Use a transparent PNG to get automatic light and dark
+  backgrounds. A full square or rounded square already supplies its own
+  background and keeps its colors in both modes. Both kinds support the
+  system tint. Windows uses the original PNG.
+- The default deployment target is macOS 14. Targets below 26 also get
+  a flattened `icon.icns` for earlier systems. Set `-minos 26.0` to ship
+  only the layered icon. The generator uses macOS's `compression_tool`
+  and works with the Xcode command line tools alone.
 - `-microphone "reason"` adds the macOS microphone usage description an app
   needs before it sets `Options.Microphone`; without it macOS denies capture.
 - On Windows (or with `-os windows`) it builds `App.exe` (windowsgui): a

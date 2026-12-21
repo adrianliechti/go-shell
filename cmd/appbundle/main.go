@@ -3,8 +3,8 @@
 // PNG (ideally 1024x1024):
 //
 //   - macOS: assembles <name>.app — Go binary, generated Info.plist,
-//     icon.icns rendered from the PNG in the shape of macOS icons (see
-//     macIcon), and an ad-hoc code signature (required on Apple Silicon).
+//     an adaptive app icon (plus icon.icns for deployments before macOS
+//     26), and an ad-hoc code signature (required on Apple Silicon).
 //     Must run on macOS.
 //   - Windows: builds <name>.exe (windowsgui) — a resource object (icon,
 //     per-monitor-v2 DPI manifest, version info) is generated next to the
@@ -27,8 +27,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/adrianliechti/go-shell/internal/icns"
+	"github.com/adrianliechti/go-shell/internal/iconcar"
 	"github.com/adrianliechti/go-shell/internal/winres"
 )
 
@@ -131,13 +134,34 @@ func bundleDarwin(name, id, pkg, version, copyright, microphone, out, arch, mino
 		log.Fatal(err)
 	}
 
-	if err := writeIcns(filepath.Join(contents, "Resources", "icon.icns"), macIcon(icon)); err != nil {
+	if err := writeMacIcons(filepath.Join(contents, "Resources"), minos, icon); err != nil {
 		log.Fatal(err)
 	}
 
 	run("codesign", "--force", "--sign", "-", app)
 
 	log.Printf("built %s", app)
+}
+
+func needsICNS(minos string) bool {
+	major, _, _ := strings.Cut(minos, ".")
+	n, err := strconv.Atoi(major)
+	return err != nil || n < 26
+}
+
+func writeMacIcons(dir, minos string, src image.Image) error {
+	art, fullBleed := macArtwork(src)
+	catalog, err := iconcar.Encode(art, fullBleed)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Assets.car"), catalog, 0o644); err != nil {
+		return err
+	}
+	if needsICNS(minos) {
+		return writeIcns(filepath.Join(dir, "icon.icns"), macIcon(art, fullBleed))
+	}
+	return nil
 }
 
 func buildWindows(name, pkg, description, company, out, arch string, icon image.Image) {
@@ -182,6 +206,12 @@ func buildWindows(name, pkg, description, company, out, arch string, icon image.
 func plist(name, id, version, minos, copyright, microphone string) []byte {
 	optional := ""
 
+	if needsICNS(minos) {
+		optional += `        <key>CFBundleIconFile</key>
+        <string>icon</string>
+`
+	}
+
 	if copyright != "" {
 		optional += fmt.Sprintf(`        <key>NSHumanReadableCopyright</key>
         <string>%s</string>
@@ -212,8 +242,8 @@ func plist(name, id, version, minos, copyright, microphone string) []byte {
         <string>%[3]s</string>
         <key>CFBundleShortVersionString</key>
         <string>%[3]s</string>
-        <key>CFBundleIconFile</key>
-        <string>icon</string>
+        <key>CFBundleIconName</key>
+        <string>%[6]s</string>
         <key>LSMinimumSystemVersion</key>
         <string>%[4]s</string>
         <key>NSHighResolutionCapable</key>
@@ -226,7 +256,7 @@ func plist(name, id, version, minos, copyright, microphone string) []byte {
         </dict>
     </dict>
 </plist>
-`, xmlText(name), xmlText(id), xmlText(version), xmlText(minos), optional)
+`, xmlText(name), xmlText(id), xmlText(version), xmlText(minos), optional, iconcar.Name)
 }
 
 func xmlText(value string) string {

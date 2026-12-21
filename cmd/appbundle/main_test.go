@@ -1,9 +1,27 @@
 package main
 
 import (
+	"bytes"
 	"encoding/xml"
 	"testing"
 )
+
+func TestIconMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		minos string
+		icns  bool
+	}{
+		{"14.0", true}, {"15.6.1", true}, {"26", false}, {"26.0", false}, {"27.3", false},
+	} {
+		data := plist("Example", "com.example.app", "1", tc.minos, "", "")
+		if !bytes.Contains(data, []byte("<key>CFBundleIconName</key>\n        <string>AppIcon</string>")) {
+			t.Errorf("target %s: missing AppIcon name", tc.minos)
+		}
+		if bytes.Contains(data, []byte("<key>CFBundleIconFile</key>")) != tc.icns {
+			t.Errorf("target %s: want icon.icns present=%t", tc.minos, tc.icns)
+		}
+	}
+}
 
 func TestPlistMetadataRoundTrip(t *testing.T) {
 	for _, optional := range []struct{ copyright, microphone string }{

@@ -32,7 +32,7 @@ func TestMacIcon(t *testing.T) {
 		{"glyph", glyph, red, func(c color.RGBA) bool { return c.A == 255 && c.R > 230 && c.G > 230 && c.B > 230 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			img := macIcon(tc.src)
+			img := macIcon(macArtwork(tc.src))
 			if b := img.Bounds(); b != image.Rect(0, 0, 1024, 1024) {
 				t.Fatalf("bounds %v", b)
 			}
