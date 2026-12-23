@@ -7,7 +7,7 @@ package shell
 #include <stdlib.h>
 #include <stdint.h>
 
-void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t windowContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden, int zoomCommands);
+void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t windowContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden, int zoomCommands, uintptr_t openContext);
 void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellScheduleNewWindows(void);
@@ -121,8 +121,13 @@ func run(opts Options) error {
 	// The initial window's hooks go with it; Run releases the renderer of a
 	// window that did not open.
 	var hooks C.uintptr_t
-	if opts.Renderer != nil {
-		hooks = windowHandle(&windowHooks{renderer: opts.Renderer})
+	if !opts.Hidden {
+		hooks = windowHandle(&windowHooks{renderer: opts.Renderer, onClose: opts.OnClose})
+	}
+	var openHandle cgo.Handle
+	if opts.OnOpenURLs != nil {
+		openHandle = cgo.NewHandle(opts.OnOpenURLs)
+		defer openHandle.Delete()
 	}
 
 	C.ShellRun(
@@ -149,8 +154,22 @@ func run(opts Options) error {
 		trayEnvironment,
 		hidden,
 		zoomCommands,
+		C.uintptr_t(openHandle),
 	)
 	return nil
+}
+
+//export shellOpenURLs
+func shellOpenURLs(app, window C.uintptr_t, data *C.char) {
+	var urls []string
+	if json.Unmarshal([]byte(C.GoString(data)), &urls) != nil || len(urls) == 0 {
+		return
+	}
+	var hooks *windowHooks
+	if window != 0 {
+		hooks = cgo.Handle(window).Value().(*windowHooks)
+	}
+	hooks.openURLs(cgo.Handle(app).Value().(func([]string)), urls)
 }
 
 func newWindow(params map[string]string, hooks *windowHooks) error {

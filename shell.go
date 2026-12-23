@@ -53,6 +53,18 @@ type Options struct {
 	// OpenWindow.
 	Renderer *Renderer
 
+	// OnOpenURLs receives HTTP, HTTPS and local HTML file URLs opened by
+	// the OS, including at launch. An empty slice asks for a window. The
+	// shell raises a non-auxiliary window and uses its OnOpenURLs callback
+	// if set, otherwise this one. It also calls this one if no main window
+	// is left. Calls are on the main thread, in order. Queue the URLs and
+	// return promptly. Start a goroutine to call OpenWindow or a dialog.
+	OnOpenURLs func(urls []string)
+
+	// OnClose runs on its own goroutine when the initial window closes,
+	// even if other windows keep the app running.
+	OnClose func()
+
 	// OnShutdown runs once when the user closes the last window or quits the
 	// app, before Run returns. On macOS the native event loop remains
 	// responsive while the callback runs.
@@ -113,6 +125,9 @@ type Options struct {
 
 	// trayURL is the popover's address: the start address with Tray.Params.
 	trayURL string
+
+	// instance is the Windows activation target reserved by RunBrowser.
+	instance string
 }
 
 func (opts *Options) prepareShutdown() {
@@ -265,8 +280,8 @@ type WindowOptions struct {
 	// adds them.
 	Params map[string]string
 
-	// Auxiliary keeps this window separate from the main windows of a tray
-	// app. ShowWindow skips auxiliary windows even when one is in front.
+	// Auxiliary keeps this window separate from the main windows of the
+	// app. ShowWindow and OS link delivery skip auxiliary windows.
 	// They still receive their own menu commands and dialogs as usual.
 	Auxiliary bool
 
@@ -274,6 +289,10 @@ type WindowOptions struct {
 	// Options.Renderer does for the initial window. A Renderer serves one
 	// open window at a time.
 	Renderer *Renderer
+
+	// OnOpenURLs overrides Options.OnOpenURLs when this window is chosen
+	// to open a link. Set Options.OnOpenURLs to enable link delivery.
+	OnOpenURLs func(urls []string)
 
 	// OnClose runs on a goroutine of its own after the window closed, to
 	// release what the app keeps for the window.
@@ -289,7 +308,7 @@ func OpenWindow(opts WindowOptions) error {
 		return errWindowNotRunning
 	}
 
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, auxiliary: opts.Auxiliary}
+	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary}
 	if w.renderer != nil {
 		if err := w.renderer.claim(); err != nil {
 			return err
@@ -309,17 +328,17 @@ func OpenWindow(opts WindowOptions) error {
 	return nil
 }
 
-// windowHooks is what the Go side keeps of an open window: its renderer and
-// close callback.
+// windowHooks is what the Go side keeps of an open window.
 type windowHooks struct {
-	renderer  *Renderer
-	onClose   func()
-	auxiliary bool
-	once      sync.Once
+	renderer   *Renderer
+	onClose    func()
+	onOpenURLs func([]string)
+	auxiliary  bool
+	once       sync.Once
 }
 
 func (w *windowHooks) empty() bool {
-	return w == nil || (w.renderer == nil && w.onClose == nil)
+	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil)
 }
 
 // closed releases the window's renderer and runs its callback, once, when

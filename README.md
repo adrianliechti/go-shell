@@ -131,6 +131,40 @@ err := shell.OpenWindow(shell.WindowOptions{
 })
 ```
 
+### Receiving browser links
+
+To offer an app as a web browser, call `RunBrowser` on the main goroutine.
+Use the same ID as in `appbundle`. Open the profile inside the callback so
+registration and secondary Windows launches leave it alone.
+
+```go
+err := shell.RunBrowser(shell.BrowserOptions{
+    ID: "com.example.browser", Name: "Example Browser",
+    Description: "Browse the web with Example",
+}, func(args []string) shell.Options {
+    app := newBrowser(args)
+    return shell.Options{
+        Title: "Example Browser", Handler: app,
+        OnOpenURLs: app.queueURLs, OnShutdown: app.close,
+    }
+})
+```
+
+`OnOpenURLs` runs on the native thread and can receive a batch before
+the first page loads. Queue the addresses for the UI and return promptly.
+Use `WindowOptions.OnOpenURLs` to route links to a particular window when
+it is in front. The shell skips auxiliary windows. When none of the main
+windows remain, the app callback can open one from a goroutine.
+
+- On macOS, pass `-browser` to `appbundle` to advertise HTTP, HTTPS, HTML
+  and XHTML in the signed bundle. Launch Services delivers the URLs.
+- On Windows, run the installed executable with `--register-browser` after
+  installation and `--unregister-browser` before removal. Both commands
+  apply to the current user. Further launches forward links to the running
+  instance for the same `BrowserOptions.Profile`.
+
+The user chooses their default browser in system settings.
+
 ### Context menus
 
 `ShowContextMenu` opens a native context menu at the mouse pointer and waits

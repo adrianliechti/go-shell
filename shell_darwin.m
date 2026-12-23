@@ -9,6 +9,7 @@ extern void shellPickedPath(const char *path, uintptr_t ctx);
 extern void shellMessageDone(bool ok, uintptr_t ctx);
 extern void shellAttachRenderer(uintptr_t ctx, void *webView);
 extern void shellWindowClosed(uintptr_t ctx);
+extern void shellOpenURLs(uintptr_t app, uintptr_t window, const char *urls);
 extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
 extern void shellDrainWindowRequests(int stopping);
@@ -43,6 +44,8 @@ static void *ShellTitleContext = &ShellTitleContext;
 @property(strong) NSMapTable<WKDownload *, NSURL *> *downloads;
 @property uintptr_t shutdownContext;
 @property BOOL shutdownStarted;
+@property uintptr_t openContext;
+@property(weak) ShellWindow *launchWindow;
 
 // The tray: a menu bar item whose panel shows one of the app's pages. With a
 // tray the app outlives its windows, and shows in the Dock only while one is
@@ -56,6 +59,7 @@ static void *ShellTitleContext = &ShellTitleContext;
 
 - (ShellWindow *)openWindowWithURL:(NSURL *)url;
 - (void)showWindowWithURL:(NSURL *)url;
+- (ShellWindow *)raiseMainWindow;
 - (void)closeTray;
 - (void)fitTrayToHeight:(CGFloat)height;
 - (ShellWindow *)activeWindow;
@@ -433,6 +437,31 @@ static ShellApp *gApp;
 
 @implementation ShellApp
 
+// AppKit sends the opening Apple event before didFinishLaunching. Let
+// the app consume those addresses before its first page asks for them.
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    if (self.launchWindow != nil) {
+        [self.launchWindow.webView loadRequest:[NSURLRequest requestWithURL:self.baseURL]];
+        self.launchWindow = nil;
+    }
+}
+
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    if (!self.openContext || self.shutdownStarted || !urls.count) {
+        return;
+    }
+    NSMutableArray *addresses = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSURL *url in urls) {
+        [addresses addObject:url.absoluteString];
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:addresses options:0 error:nil];
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (json) {
+        ShellWindow *window = [self raiseMainWindow];
+        shellOpenURLs(self.openContext, window.hooks, json.UTF8String);
+    }
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     return self.statusItem == nil;
 }
@@ -667,7 +696,11 @@ static ShellApp *gApp;
     [self.windows addObject:controller];
 
     window.contentView = webView;
-    [webView loadRequest:[NSURLRequest requestWithURL:url]];
+    if (self.openContext && !NSApp.running) {
+        self.launchWindow = controller;
+    } else {
+        [webView loadRequest:[NSURLRequest requestWithURL:url]];
+    }
 
     // A tray app joins the Dock and app switcher while it has a window.
     if (self.statusItem != nil) {
@@ -689,9 +722,15 @@ static ShellApp *gApp;
     return controller;
 }
 
-// Select a main window for ShowWindow without changing which window
+// Select a main window for ShowWindow and external links without changing which window
 // receives commands, dialogs or placement for additional windows.
 - (void)showWindowWithURL:(NSURL *)url {
+    if (![self raiseMainWindow]) {
+        [self openWindowWithURL:url];
+    }
+}
+
+- (ShellWindow *)raiseMainWindow {
     ShellWindow *front = self.activeWindow;
     if (front.auxiliary) {
         front = nil;
@@ -703,8 +742,7 @@ static ShellApp *gApp;
         }
     }
     if (front == nil) {
-        [self openWindowWithURL:url];
-        return;
+        return nil;
     }
 
     [self closeTray];
@@ -714,6 +752,7 @@ static ShellApp *gApp;
     }
     [NSApp activateIgnoringOtherApps:YES];
     [front.window makeKeyAndOrderFront:nil];
+    return front;
 }
 
 #pragma mark - Tray
@@ -1316,7 +1355,8 @@ void ShellRun(
     int trayHeight,
     const char *trayEnvironment,
     int hidden,
-    int zoomCommands
+    int zoomCommands,
+    uintptr_t openContext
 ) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -1341,6 +1381,7 @@ void ShellRun(
         app.commandDefaults = [NSMutableDictionary dictionary];
         app.downloads = [NSMapTable weakToStrongObjectsMapTable];
         app.shutdownContext = shutdownContext;
+        app.openContext = openContext;
 
         gApp = app;
         [NSApp setDelegate:app];

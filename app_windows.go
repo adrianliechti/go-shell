@@ -206,10 +206,14 @@ func (a *winApp) start() error {
 		return fmt.Errorf("shell: register app window: %w", appWindowClassErr)
 	}
 
+	title := a.opts.Title
+	if a.opts.instance != "" {
+		title = a.opts.instance
+	}
 	hwnd, _, err := procCreateWindowEx.Call(
 		wsExToolWindow,
 		uintptr(unsafe.Pointer(utf16(appWindowClass))),
-		uintptr(unsafe.Pointer(utf16(a.opts.Title))),
+		uintptr(unsafe.Pointer(utf16(title))),
 		wsPopup,
 		0, 0, 0, 0,
 		0, 0, moduleHandle(), 0,
@@ -349,7 +353,7 @@ func (a *winApp) handleRequest(r windowRequest) error {
 	return err
 }
 
-// showTarget skips auxiliary windows only for ShowWindow. They still
+// showTarget skips auxiliary windows for ShowWindow and OS links. They still
 // receive commands and dialogs when in front.
 func (a *winApp) showTarget() *shellWindow {
 	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.auxiliary {
@@ -419,6 +423,9 @@ func (a *winApp) finish() {
 func appWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 	if a := theApp; a != nil && hwnd == a.hwnd {
 		switch {
+		case msg == wmCopyData && a.opts.instance != "":
+			return a.receiveBrowserURLs((*copyData)(unsafe.Pointer(lp)))
+
 		case msg == wmShellWake:
 			a.drain()
 			return 0

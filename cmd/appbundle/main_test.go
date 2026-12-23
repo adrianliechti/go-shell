@@ -3,11 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/xml"
+	"slices"
 	"testing"
 )
 
 func TestIconMetadata(t *testing.T) {
-	data := plist("Example", "com.example.app", "1", "26.0", "", "")
+	data := plist("Example", "com.example.app", "1", "26.0", "", "", false)
 	if !bytes.Contains(data, []byte("<key>CFBundleIconName</key>\n        <string>AppIcon</string>")) {
 		t.Error("missing AppIcon name")
 	}
@@ -44,7 +45,7 @@ func TestPlistMetadataRoundTrip(t *testing.T) {
 					} `xml:",any"`
 				} `xml:"dict"`
 			}
-			if err := xml.Unmarshal(plist(name, id, version, minos, copyright, microphone), &decoded); err != nil {
+			if err := xml.Unmarshal(plist(name, id, version, minos, copyright, microphone, false), &decoded); err != nil {
 				t.Fatalf("invalid plist XML: %v", err)
 			}
 			values := make(map[string]string)
@@ -79,5 +80,41 @@ func TestPlistMetadataRoundTrip(t *testing.T) {
 				t.Errorf("microphone = %q (present %t), want %q", got, present, microphone)
 			}
 		})
+	}
+}
+
+func TestBrowserMetadata(t *testing.T) {
+	for _, browser := range []bool{false, true} {
+		data := plist("My Browser", "com.example.browser", "1", "26.0", "© A & B", "Dictate", browser)
+		var doc struct {
+			Lists []struct {
+				Dicts []struct {
+					Keys   []string `xml:"key"`
+					Values []string `xml:"string"`
+					Types  []string `xml:"array>string"`
+				} `xml:"dict"`
+			} `xml:"dict>array"`
+		}
+		if err := xml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"CFBundleURLTypes", "CFBundleDocumentTypes"} {
+			if bytes.Contains(data, []byte("<key>"+key+"</key>")) != browser {
+				t.Errorf("unexpected %s declaration with -browser=%t", key, browser)
+			}
+		}
+		if !browser {
+			continue
+		}
+		if len(doc.Lists) != 2 {
+			t.Fatalf("expected two browser declarations, got %+v", doc.Lists)
+		}
+		for i, want := range [][]string{{"http", "https"}, {"public.html", "public.xhtml"}} {
+			d := doc.Lists[i].Dicts
+			if len(d) != 1 || !slices.Equal(d[0].Types, want) || !slices.Contains(d[0].Values, "Viewer") ||
+				!slices.Contains(d[0].Keys, []string{"CFBundleURLSchemes", "LSItemContentTypes"}[i]) {
+				t.Errorf("browser declaration %+v, want viewer for %q", d, want)
+			}
+		}
 	}
 }

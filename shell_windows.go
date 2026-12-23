@@ -66,10 +66,7 @@ func run(opts Options) error {
 	}
 
 	if !opts.Hidden {
-		var hooks *windowHooks
-		if opts.Renderer != nil {
-			hooks = &windowHooks{renderer: opts.Renderer}
-		}
+		hooks := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose}
 
 		if _, err := a.openWindow(opts.URL, hooks); err != nil {
 			return err
