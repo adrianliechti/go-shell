@@ -37,6 +37,8 @@ var (
 const (
 	whCBT         = 5
 	hcbtCreateWnd = 3
+	hcbtActivate  = 5
+	hcbtSetFocus  = 9
 
 	dwmwaCloak = 13
 
@@ -110,10 +112,12 @@ const revealScript = `(function () {
 })();`
 
 var (
-	cloakMu       sync.Mutex
-	cloakPending  bool
-	cloakedWindow uintptr
-	cloakOriginal uintptr
+	cloakMu            sync.Mutex
+	cloakPending       bool
+	cloakNoActivate    bool
+	constructingWindow uintptr
+	cloakedWindow      uintptr
+	cloakOriginal      uintptr
 
 	cbtCallback     uintptr
 	cbtCallbackOnce sync.Once
@@ -126,13 +130,15 @@ var (
 // created. The returned function removes the hook and reports the window that
 // was cloaked, or 0 if none was caught — in which case the window is simply
 // visible from the start, as it was before.
-func cloakNextWindow() func() uintptr {
+func cloakNextWindow(noActivate bool) func() uintptr {
 	cbtCallbackOnce.Do(func() {
 		cbtCallback = windows.NewCallback(cbtProc)
 	})
 
 	cloakMu.Lock()
 	cloakPending = true
+	cloakNoActivate = noActivate
+	constructingWindow = 0
 	cloakedWindow = 0
 	cloakOriginal = 0
 	cloakMu.Unlock()
@@ -148,6 +154,7 @@ func cloakNextWindow() func() uintptr {
 		defer cloakMu.Unlock()
 
 		cloakPending = false
+		constructingWindow = 0
 
 		return cloakedWindow
 	}
@@ -163,7 +170,7 @@ func cbtProc(code, wparam, lparam uintptr) uintptr {
 
 		if cloakPending && isWebViewWindow(wparam, lparam) {
 			cloakPending = false
-			cloakedWindow = wparam
+			constructingWindow = wparam
 
 			cloakProcOnce.Do(func() {
 				cloakProcCallback = windows.NewCallback(cloakProc)
@@ -173,6 +180,16 @@ func cbtProc(code, wparam, lparam uintptr) uintptr {
 		}
 
 		cloakMu.Unlock()
+	}
+
+	if code == hcbtActivate || code == hcbtSetFocus {
+		cloakMu.Lock()
+		block := cloakNoActivate && constructingWindow != 0 && wparam == constructingWindow
+		cloakMu.Unlock()
+
+		if block {
+			return 1
+		}
 	}
 
 	next, _, _ := procCallNextHookEx.Call(0, code, wparam, lparam)
@@ -191,10 +208,8 @@ func cloakProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		procSetWindowLongPtr.Call(hwnd, gwlpWndProc, original)
 		cloakOriginal = 0
 
-		// A window DWM refuses to cloak stays visible; forget it so the reveal
-		// does not later toggle an attribute that was never set.
-		if setCloaked(hwnd, true) != 0 {
-			cloakedWindow = 0
+		if setCloaked(hwnd, true) == 0 {
+			cloakedWindow = hwnd
 		}
 	}
 

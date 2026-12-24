@@ -91,8 +91,8 @@ type shellWindow struct {
 // newWebView creates a web view window, cloaked until its page has painted,
 // with the shell's window procedure, page bridge and policies installed.
 func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
-	// Cloaked until the page has something to show; see cloak_windows.go.
-	unhook := cloakNextWindow()
+	// go-webview2 shows and focuses its window during construction.
+	unhook := cloakNextWindow(spec.noActivate || spec.hidden)
 
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     a.opts.Debug,
