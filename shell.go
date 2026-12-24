@@ -128,6 +128,12 @@ type Options struct {
 	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
 	OnDisplaysChanged func()
 
+	// OnSystemEvent runs when the theme changes, the session is locked,
+	// unlocked, connected or disconnected, or the machine suspends or resumes.
+	// Calls run one at a time, in order, on a goroutine of their own. Windows
+	// only: elsewhere Run returns errors.ErrUnsupported.
+	OnSystemEvent func(SystemEvent)
+
 	// SingleInstance makes the app run once per user session. It is a name for
 	// the app, such as "com.example.app". A second copy started while the first
 	// runs sends its command-line arguments to the first, and Run returns
@@ -199,6 +205,10 @@ func Run(opts Options) error {
 	}
 
 	if opts.OnDisplaysChanged != nil && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if opts.OnSystemEvent != nil && !windowHandles {
 		return errors.ErrUnsupported
 	}
 
