@@ -654,6 +654,51 @@ case shell.SystemResumed:
 
 The events are `SystemThemeChanged` (light or dark theme, accent color), `SessionLocked` and `SessionUnlocked`, `SessionConnected` and `SessionDisconnected` (the console or a remote client, for Remote Desktop and Windows 365 sessions, which come back with new display surfaces), and `SystemSuspending` and `SystemResumed`. A resume is reported once, whether or not the user was there to cause it. Calls run one at a time, in order, on a goroutine of their own. Windows only.
 
+### External web apps
+
+A tool that runs on its own local port, such as a CLI that serves a web UI, can open in a window of the app without becoming part of it. An `External` window is a plain browser: it has none of the app's bridge, title bar overlay or permissions, and its web profile is separate from the app's.
+
+```go
+w, err := shell.CreateWindow(shell.WindowOptions{
+External: true,
+Title:    "Prism",
+Loading:  "Starting Prism", // read by screen readers
+})
+// The window shows a spinner while the tool starts.
+
+if err := startTool(); err != nil {
+w.ShowError("Unable to start Prism", err.Error())
+} else {
+w.Navigate("http://127.0.0.1:9000/")
+}
+```
+
+The separate profile matters: cookies are not scoped by port, so in the app's own profile the session cookie of the app's loopback server would be sent to every other web app on `127.0.0.1`. The window stays on the origin of the address it loaded; a link to another origin, a redirect or a popup to one opens in the default browser, and a popup to the same origin loads in the window. `ShowLoading` and `ShowError` replace the page at any time, in the colors of the Windows theme. `Navigate` accepts only `http` and `https` addresses without credentials. An external window needs `CreateWindow`, and cannot be combined with `Path`, `Params`, `Renderer` or `Microphone`. Windows only.
+
+### Page events and the console
+
+`OnPageEvent` and `OnConsole` tell the Go side what happens inside a window's page, for logs and for recovering from a failure:
+
+```go
+err := shell.Run(shell.Options{
+Title:   "Example",
+Handler: mux,
+OnPageEvent: func(e shell.PageEvent) {
+switch e.Kind {
+case shell.PageLoadFailed:
+log.Printf("%s did not load: %s", e.URL, e.Detail)
+case shell.PageCrashed:
+// The renderer is gone: load the page again.
+}
+},
+OnConsole: func(m shell.ConsoleMessage) {
+log.Printf("[page][%s] %s (%s:%d)", m.Level, m.Text, m.Source, m.Line)
+},
+})
+```
+
+A page event is `PageLoaded`, `PageLoadFailed` (with the reason as WebView2 reports it, `Unknown` for a refused connection), `PageCrashed` (the renderer or the browser process of the web view exited) or `PageUnresponsive`. Only pages of the web are reported: not the shell's own status pages, and not a navigation the shell sends to the default browser. The console carries what the page logs with `console.*` and the exceptions it does not catch, each cut at 4 KiB; the text is the page's, so treat it as untrusted. At most 1000 messages wait for the callback: a page that logs in a loop cannot grow the app's memory. The handlers in `Options` apply to every window that sets no `OnPageEvent` or `OnConsole` in its `WindowOptions`; calls run one at a time and in order on a goroutine of their own. The console is read through the DevTools protocol, which WebView2 offers whether or not developer tools are enabled. Windows only.
+
 ## Native drawing surfaces
 
 For a chart, video player, editor or other pixel content, pass a zero-value

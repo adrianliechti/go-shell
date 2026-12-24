@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -81,6 +82,12 @@ type shellWindow struct {
 	transparent bool
 	deferred    bool // opened Hidden: the web view is switched off until the first Show
 
+	// lifecycle runs the page and console callbacks in order, off the main thread.
+	lifecycle callbacks
+
+	// external is set for a window opened with WindowOptions.External.
+	external *externalState
+
 	// Click-through; see window_clickthrough_windows.go.
 	clickThrough bool
 	passing      bool   // the mouse currently goes through the window
@@ -96,7 +103,7 @@ func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
 
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     a.opts.Debug,
-		DataPath:  a.dataPath, // one profile: windows share the session cookie
+		DataPath:  a.profilePath(spec), // one profile for the app's windows: they share the session cookie
 		AutoFocus: true,
 
 		WindowOptions: webview2.WindowOptions{
@@ -131,6 +138,10 @@ func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
 
 	sw := &shellWindow{app: a, view: w, hwnd: uintptr(w.Window())}
 
+	if spec.external {
+		sw.external = &externalState{}
+	}
+
 	// Install the reveal bridge first, giving WebView2's asynchronous document
 	// initialization registration the whole native setup interval to complete
 	// before Navigate. The reveal remains a fail-open cleanup guard until the
@@ -144,7 +155,11 @@ func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
 	}
 
 	w.Init(revealScript)
-	w.Init(shellEnvironmentScript("windows", spec.overlay))
+
+	// The page of an external window is not the app's: it learns nothing of it.
+	if !spec.external {
+		w.Init(shellEnvironmentScript("windows", spec.overlay))
+	}
 
 	if err := sw.subclass(); err != nil {
 		sw.reveal.close()
@@ -182,13 +197,20 @@ func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
 	}
 	sw.takeDispatched = takeDispatched
 
-	stopNavigation, err := installNavigationPolicy(w, a.base, dispatch)
+	var stopNavigation func()
+
+	if sw.external != nil {
+		stopNavigation, err = installNavigationPolicyAllowing(w, sw.external.allow, dispatch)
+	} else {
+		stopNavigation, err = installNavigationPolicy(w, a.base, dispatch)
+	}
+
 	if err != nil {
 		return fail(fmt.Errorf("shell: configure Windows navigation: %w", err))
 	}
 	sw.cleanup = append(sw.cleanup, stopNavigation)
 
-	stopPermissions, err := installPermissionPolicy(w, a.base, spec.microphone)
+	stopPermissions, err := installPermissionPolicy(w, a.base, spec.microphone && !spec.external)
 	if err != nil {
 		return fail(fmt.Errorf("shell: configure Windows permissions: %w", err))
 	}
@@ -224,6 +246,28 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	}
 
 	w, hwnd := sw.view, sw.hwnd
+
+	if onPage, onConsole := hooks.pageHandlers(a.opts); onPage != nil || onConsole != nil {
+		var page func(PageEvent)
+
+		var console func(ConsoleMessage)
+
+		if onPage != nil {
+			page = func(e PageEvent) { sw.lifecycle.post(func() { onPage(e) }) }
+		}
+
+		if onConsole != nil {
+			console = boundedConsole(sw.lifecycle.post, onConsole)
+		}
+
+		stop, err := installLifecycle(w, page, console)
+		if err != nil {
+			sw.close()
+			return nil, fmt.Errorf("shell: configure Windows page events: %w", err)
+		}
+
+		sw.cleanup = append(sw.cleanup, stop)
+	}
 
 	if spec.minWidth > 0 || spec.minHeight > 0 {
 		minWidth := scaleForDPI(spec.minWidth)
@@ -274,7 +318,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		cascadeFrom(hwnd, front.hwnd, spec.sized)
 	}
 
-	if a.opts.TitleBar.Overlay {
+	if spec.overlay {
 		f, err := installOverlay(w, hwnd, a.opts)
 
 		if err != nil {
@@ -313,7 +357,12 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		a.active = sw
 	}
 
-	w.Navigate(address)
+	if sw.external != nil {
+		sw.showStatus(pageStatus{heading: cmp.Or(spec.loading, "Loading")})
+	} else {
+		w.Navigate(address)
+	}
+
 	sw.reveal.arm(w, dispatch)
 
 	if sw.placementPath != "" {

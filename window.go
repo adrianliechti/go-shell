@@ -20,9 +20,10 @@ var ErrWindowClosed = errors.New("shell: window is closed")
 // Window handles are available on Windows. Elsewhere CreateWindow returns
 // errors.ErrUnsupported.
 type Window struct {
-	native uintptr
-	ctl    windowControl
-	closed atomic.Bool
+	native   uintptr
+	ctl      windowControl
+	closed   atomic.Bool
+	external bool // opened with WindowOptions.External
 }
 
 // windowControl is the platform's side of a Window. Every method runs the
@@ -38,6 +39,8 @@ type windowControl interface {
 	setClickThrough(bool) error
 	setInteractiveRegions([]Rect) error
 	setOverlayIcon(png []byte, description string) error
+	navigate(address string) error
+	showStatus(s pageStatus) error
 }
 
 // Rect is a rectangle in screen pixels: the unit Windows positions windows in,
@@ -208,6 +211,54 @@ func (w *Window) SetOverlayIcon(png []byte, description string) error {
 	}
 
 	return w.ctl.setOverlayIcon(append([]byte(nil), png...), description)
+}
+
+var errNotExternal = errors.New("shell: the window was not opened with External")
+
+// Navigate loads a web app into an External window: an http or https address
+// without credentials. From then on the window stays on that origin; links to
+// other origins open in the default browser. Call it again to load another
+// address, for another origin too.
+func (w *Window) Navigate(address string) error {
+	if w.closed.Load() {
+		return ErrWindowClosed
+	}
+
+	if !w.external {
+		return errNotExternal
+	}
+
+	u, err := validateExternalURL(address)
+	if err != nil {
+		return err
+	}
+
+	return w.ctl.navigate(u.String())
+}
+
+// ShowLoading shows the loading page of an External window again, with a label
+// for screen readers, for example while the web app restarts.
+func (w *Window) ShowLoading(label string) error {
+	return w.showStatus(pageStatus{heading: label})
+}
+
+// ShowError replaces the page of an External window with an error: a heading
+// and a message, in the colors of the Windows theme. Use it when the web app
+// cannot start.
+func (w *Window) ShowError(heading, message string) error {
+	return w.showStatus(pageStatus{heading: heading, message: message, failed: true})
+}
+
+func (w *Window) showStatus(s pageStatus) error {
+	if w.closed.Load() {
+		return ErrWindowClosed
+	}
+
+	if !w.external {
+		return errNotExternal
+	}
+
+	return w.ctl.showStatus(s)
 }
 
 // markClosed is called when the native window is gone.

@@ -134,6 +134,16 @@ type Options struct {
 	// only: elsewhere Run returns errors.ErrUnsupported.
 	OnSystemEvent func(SystemEvent)
 
+	// OnPageEvent reports what happens to the page of a window: loaded, failed
+	// to load, crashed, unresponsive. OnConsole receives what pages write to their
+	// console and the exceptions they do not catch; the text is the page's, so
+	// treat it as untrusted. Both apply to every window that sets no handler of
+	// its own in WindowOptions, run one call at a time and in order on a goroutine
+	// of their own, and are Windows only: elsewhere Run returns
+	// errors.ErrUnsupported.
+	OnPageEvent func(PageEvent)
+	OnConsole   func(ConsoleMessage)
+
 	// SingleInstance makes the app run once per user session. It is a name for
 	// the app, such as "com.example.app". A second copy started while the first
 	// runs sends its command-line arguments to the first, and Run returns
@@ -209,6 +219,10 @@ func Run(opts Options) error {
 	}
 
 	if opts.OnSystemEvent != nil && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if (opts.OnPageEvent != nil || opts.OnConsole != nil) && !windowHandles {
 		return errors.ErrUnsupported
 	}
 
@@ -449,6 +463,24 @@ type WindowOptions struct {
 	// the user is working in, not even when clicked. Show then shows it
 	// without activating, like ShowInactive.
 	NoActivate bool
+
+	// External makes the window a plain browser for another web app, such as a
+	// tool that runs on its own local port, rather than a page of this app. It
+	// has none of the app's bridge, title bar overlay or permissions; its web
+	// profile is separate, so the app's session cookie never reaches the other
+	// app; links to other origins open in the default browser. It starts on a
+	// loading page; Window.Navigate loads the web app, or Window.ShowError says
+	// why it cannot. It needs CreateWindow, and cannot be combined with Path,
+	// Params, Renderer or Microphone.
+	External bool
+
+	// Loading labels the loading page of an External window for screen readers.
+	Loading string
+
+	// OnPageEvent and OnConsole replace Options.OnPageEvent and Options.OnConsole
+	// for this window.
+	OnPageEvent func(PageEvent)
+	OnConsole   func(ConsoleMessage)
 }
 
 // OpenWindow opens another window of the running app, like NewWindow, with
@@ -469,7 +501,7 @@ func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 		return err
 	}
 
-	if (opts.HideOnClose || opts.OnFocusChange != nil || spec != (windowSpec{})) && !windowHandles {
+	if (opts.HideOnClose || opts.OnFocusChange != nil || opts.OnPageEvent != nil || opts.OnConsole != nil || spec != (windowSpec{})) && !windowHandles {
 		return errors.ErrUnsupported
 	}
 
@@ -477,7 +509,19 @@ func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 		return errors.New("shell: Hidden needs CreateWindow: OpenWindow returns no handle to show the window with")
 	}
 
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange, window: handle, spec: spec}
+	if spec.external {
+		if handle == nil {
+			return errors.New("shell: External needs CreateWindow: OpenWindow returns no handle to load the web app with")
+		}
+
+		if len(opts.Params) != 0 || opts.Renderer != nil {
+			return errors.New("shell: External cannot be combined with Params or Renderer, which belong to the app's own pages")
+		}
+
+		handle.external = true
+	}
+
+	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange, onPage: opts.OnPageEvent, onConsole: opts.OnConsole, window: handle, spec: spec}
 	if w.renderer != nil {
 		if err := w.renderer.claim(); err != nil {
 			return err
@@ -505,6 +549,8 @@ type windowHooks struct {
 	auxiliary   bool
 	hideOnClose bool
 	onFocus     func(focused bool)
+	onPage      func(PageEvent)
+	onConsole   func(ConsoleMessage)
 	spec        windowSpec
 	window      *Window // set by CreateWindow
 	events      callbacks
@@ -512,7 +558,25 @@ type windowHooks struct {
 }
 
 func (w *windowHooks) empty() bool {
-	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil && w.onFocus == nil && w.window == nil && !w.hideOnClose && w.spec == windowSpec{})
+	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil && w.onFocus == nil && w.onPage == nil && w.onConsole == nil && w.window == nil && !w.hideOnClose && w.spec == windowSpec{})
+}
+
+// pageHandlers are the callbacks for the page of a window: its own, or the
+// app's.
+func (w *windowHooks) pageHandlers(app Options) (func(PageEvent), func(ConsoleMessage)) {
+	page, console := app.OnPageEvent, app.OnConsole
+
+	if w != nil {
+		if w.onPage != nil {
+			page = w.onPage
+		}
+
+		if w.onConsole != nil {
+			console = w.onConsole
+		}
+	}
+
+	return page, console
 }
 
 // windowSpec is the window's own options; the zero spec without hooks.

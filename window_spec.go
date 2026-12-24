@@ -32,6 +32,9 @@ type windowSpec struct {
 	alwaysOnTop bool
 	skipTaskbar bool
 	noActivate  bool
+
+	external bool
+	loading  string
 }
 
 func specOf(opts WindowOptions) windowSpec {
@@ -57,6 +60,9 @@ func specOf(opts WindowOptions) windowSpec {
 		alwaysOnTop: opts.AlwaysOnTop,
 		skipTaskbar: opts.SkipTaskbar,
 		noActivate:  opts.NoActivate,
+
+		external: opts.External,
+		loading:  opts.Loading,
 	}
 }
 
@@ -66,6 +72,18 @@ func (s windowSpec) floating() bool {
 }
 
 func (s windowSpec) validate() error {
+	if s.external {
+		if s.path != "" {
+			return errors.New("shell: External cannot be combined with Path: an external window shows another web app")
+		}
+
+		if s.microphone {
+			return errors.New("shell: External cannot be combined with Microphone: an external web app gets no permissions")
+		}
+	} else if s.loading != "" {
+		return errors.New("shell: Loading needs External")
+	}
+
 	if s.transparent && !s.frameless {
 		return errors.New("shell: Transparent needs Frameless: a window with a frame is not transparent")
 	}
@@ -127,12 +145,21 @@ type resolvedSpec struct {
 	alwaysOnTop bool
 	skipTaskbar bool
 	noActivate  bool
+
+	// external windows show another web app; see WindowOptions.External.
+	external bool
+	loading  string
 }
 
 // resolveSpec lays a window's options over the app's. The microphone is
 // granted when either asks for it, so a window can add it but never take
 // away what the app granted.
 func resolveSpec(app Options, s windowSpec) (resolvedSpec, error) {
+	// An external window has no title bar overlay: it is not the app's page.
+	if s.external {
+		app.TitleBar.Overlay = false
+	}
+
 	if s.fixed && app.TitleBar.Overlay {
 		return resolvedSpec{}, errors.New("shell: Fixed cannot be combined with TitleBar.Overlay, whose caption buttons resize the window")
 	}
@@ -164,6 +191,9 @@ func resolveSpec(app Options, s windowSpec) (resolvedSpec, error) {
 		alwaysOnTop: s.alwaysOnTop,
 		skipTaskbar: s.skipTaskbar,
 		noActivate:  s.noActivate,
+
+		external: s.external,
+		loading:  s.loading,
 	}, nil
 }
 
