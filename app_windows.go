@@ -115,6 +115,7 @@ type winApp struct {
 	stopping bool
 
 	displayEvents callbacks // Options.OnDisplaysChanged, in order, off the main thread
+	systemEvents  callbacks // Options.OnSystemEvent, likewise
 
 	// The tray's native menu and the app's reactions to it, in order and off the
 	// main thread.
@@ -242,6 +243,13 @@ func (a *winApp) start() error {
 	)
 	if hwnd == 0 {
 		return fmt.Errorf("shell: create app window: %w", err)
+	}
+
+	if a.opts.OnSystemEvent != nil {
+		if r, _, err := procWTSRegisterSessionNotification.Call(hwnd, notifyForThisSession); r == 0 {
+			procDestroyWindow.Call(hwnd)
+			return fmt.Errorf("shell: watch session changes: %w", err)
+		}
 	}
 
 	a.hwnd = hwnd
@@ -454,6 +462,10 @@ func (a *winApp) finish() {
 		a.popover.window.close()
 	}
 
+	if a.opts.OnSystemEvent != nil {
+		procWTSUnRegisterSessionNotification.Call(a.hwnd)
+	}
+
 	procDestroyWindow.Call(a.hwnd)
 	theApp = nil
 }
@@ -467,6 +479,16 @@ func appWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if msg == wmHotkey {
 			a.hotkey(int(wp))
 			return 0
+		}
+
+		if handle := a.opts.OnSystemEvent; handle != nil {
+			if event, ok := systemEventFor(msg, wp, lp); ok {
+				a.systemEvents.post(func() { handle(event) })
+
+				if msg == wmPowerBroadcast {
+					return 1 // TRUE: the broadcast is granted
+				}
+			}
 		}
 
 		switch {

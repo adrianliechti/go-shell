@@ -99,6 +99,24 @@ types round-trip between go-shell apps in one private format. Reading returns
 the supported representations of the first item. The API is only available
 to Go code. It does not grant clipboard permissions to the web view.
 
+#### Borrowing the clipboard
+
+An app that pastes text by putting it on the clipboard should leave the clipboard as it found it. `SnapshotClipboard` copies every format on it, those `ReadClipboard` does not know included: file lists, DIB images, formats other apps registered. `Restore` puts them back, in their order.
+
+```go
+keep, err := shell.SnapshotClipboard()
+err = shell.WriteClipboard(shell.ClipboardItem{"text/plain": []byte(text)})
+mine := shell.ClipboardSequence() // the number the system raised for that write
+
+// ... send Ctrl+V, wait for the target to read it ...
+
+if shell.ClipboardSequence() == mine { // nobody copied anything since
+    err = keep.Restore()
+}
+```
+
+`ClipboardSequence` rises whenever the clipboard changes, whoever changes it, so comparing it tells you whether the clipboard still holds what you wrote: restoring would otherwise discard what the user copied meanwhile. `Skipped` names the formats a snapshot could not copy, such as virtual files offered through a stream; a snapshot also leaves out clipboards above 256 MiB. A format that cannot be put back does not stop the others, and the error says how many failed. Windows only.
+
 ### Additional windows
 
 Call `NewWindow` from a request handler to open another window at the app's
@@ -612,6 +630,29 @@ err = w.SetOverlayIcon(nil, "") // clear
 The window needs a taskbar button: not one opened with `SkipTaskbar`. The
 taskbar may take a moment to know a window just shown, and answers with an
 error until then. Windows only.
+
+### System events
+
+`OnSystemEvent` reports what happens to the machine around the app:
+
+```go
+err := shell.Run(shell.Options{
+Title:   "Example",
+Handler: mux,
+OnSystemEvent: func(e shell.SystemEvent) {
+switch e {
+case shell.SystemThemeChanged:
+dark := shell.DarkMode() // the Windows apps theme, read again
+case shell.SessionConnected:
+// A remote session reconnected: draw again what lived on the old display.
+case shell.SystemResumed:
+// Reconnect what the sleep broke.
+}
+},
+})
+```
+
+The events are `SystemThemeChanged` (light or dark theme, accent color), `SessionLocked` and `SessionUnlocked`, `SessionConnected` and `SessionDisconnected` (the console or a remote client, for Remote Desktop and Windows 365 sessions, which come back with new display surfaces), and `SystemSuspending` and `SystemResumed`. A resume is reported once, whether or not the user was there to cause it. Calls run one at a time, in order, on a goroutine of their own. Windows only.
 
 ## Native drawing surfaces
 
