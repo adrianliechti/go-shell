@@ -172,7 +172,7 @@ func TestTransparentWindowShowsWhatIsBehindIt(t *testing.T) {
 		floatW, floatH             = 240, 180
 	)
 
-	blue := create(t, shell.WindowOptions{Path: "/blue", Frameless: true, NoActivate: true, Width: blueW, Height: blueH})
+	blue := create(t, shell.WindowOptions{Path: "/blue", Frameless: true, AlwaysOnTop: true, NoActivate: true, Width: blueW, Height: blueH})
 	if err := blue.SetBounds(shell.Rect{X: blueX, Y: blueY, Width: blueW, Height: blueH}); err != nil {
 		t.Fatal(err)
 	}

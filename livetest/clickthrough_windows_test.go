@@ -56,7 +56,8 @@ func waitForWindowAt(t *testing.T, what string, x, y int, want uintptr) {
 func overlay(t *testing.T) (blue, float *shell.Window, over shell.Rect) {
 	t.Helper()
 
-	blue = create(t, shell.WindowOptions{Path: "/blue", Frameless: true, NoActivate: true, Width: 480, Height: 360})
+	// Keep the backdrop above other desktop windows so hit-testing can reach it.
+	blue = create(t, shell.WindowOptions{Path: "/blue", Frameless: true, AlwaysOnTop: true, NoActivate: true, Width: 480, Height: 360})
 	if err := blue.SetBounds(shell.Rect{X: 300, Y: 200, Width: 480, Height: 360}); err != nil {
 		t.Fatal(err)
 	}
