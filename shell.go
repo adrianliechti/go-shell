@@ -121,6 +121,12 @@ type Options struct {
 	// with Renderer, which belongs to the initial window.
 	Hidden bool
 
+	// OnDisplaysChanged runs when a display is added, removed, rearranged or
+	// changes its resolution, or when the taskbar changes a work area. Read
+	// the new layout with Displays. It runs one call at a time on a goroutine
+	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
+	OnDisplaysChanged func()
+
 	shutdown func()
 
 	// trayURL is the popover's address: the start address with Tray.Params.
@@ -169,6 +175,10 @@ func Run(opts Options) error {
 
 	if opts.Hidden && opts.Tray == nil {
 		return errors.New("shell: Hidden requires Tray")
+	}
+
+	if opts.OnDisplaysChanged != nil && !windowHandles {
+		return errors.ErrUnsupported
 	}
 
 	if opts.Hidden && opts.Renderer != nil {
@@ -349,6 +359,34 @@ type WindowOptions struct {
 	// position, which the window that opens while no other is open does
 	// by default.
 	NoSavedPlacement bool
+
+	// The options below make a floating window, such as a launcher or a status
+	// pill. A floating window is placed by the app, with Window.SetBounds, and
+	// does not take part in cascading, the saved placement, or ShowWindow.
+
+	// Hidden opens the window without showing it, so a launcher can be
+	// prepared in advance. Window.Show or ShowInactive shows it. It needs
+	// CreateWindow, which returns the handle.
+	Hidden bool
+
+	// Frameless removes the title bar and border: the page fills the window.
+	// It cannot be combined with Options.TitleBar.Overlay.
+	Frameless bool
+
+	// Transparent lets the transparent pixels of the page show what is behind
+	// the window. It needs Frameless.
+	Transparent bool
+
+	// AlwaysOnTop keeps the window above ordinary windows.
+	AlwaysOnTop bool
+
+	// SkipTaskbar keeps the window out of the taskbar and Alt+Tab.
+	SkipTaskbar bool
+
+	// NoActivate means the window never takes the keyboard focus from the app
+	// the user is working in, not even when clicked. Show then shows it
+	// without activating, like ShowInactive.
+	NoActivate bool
 }
 
 // OpenWindow opens another window of the running app, like NewWindow, with
@@ -371,6 +409,10 @@ func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 
 	if (opts.HideOnClose || opts.OnFocusChange != nil || spec != (windowSpec{})) && !windowHandles {
 		return errors.ErrUnsupported
+	}
+
+	if spec.hidden && handle == nil {
+		return errors.New("shell: Hidden needs CreateWindow: OpenWindow returns no handle to show the window with")
 	}
 
 	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange, window: handle, spec: spec}

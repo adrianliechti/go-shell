@@ -25,6 +25,17 @@ func (c winControl) show() error {
 	})
 }
 
+func (c winControl) showInactive() error {
+	return runOnMain(func() error {
+		if c.sw.closed {
+			return ErrWindowClosed
+		}
+
+		c.sw.present(false)
+		return nil
+	})
+}
+
 func (c winControl) hide() error {
 	return runOnMain(func() error {
 		if c.sw.closed {

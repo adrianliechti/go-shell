@@ -73,6 +73,18 @@ type shellWindow struct {
 	// keepInWorkArea limits where the user can drag the window; see clampToWorkArea.
 	keepInWorkArea bool
 	workAreaInsets Insets
+
+	// A floating window is placed by the app; see WindowOptions.
+	floating    bool
+	noActivate  bool
+	transparent bool
+	deferred    bool // opened Hidden: the web view is switched off until the first Show
+
+	// Click-through; see window_clickthrough_windows.go.
+	clickThrough bool
+	passing      bool   // the mouse currently goes through the window
+	addedLayered bool   // the shell, not the window's creator, made it layered
+	interactive  []rect // regions that take the mouse, in window pixels
 }
 
 // newWebView creates a web view window, cloaked until its page has painted,
@@ -202,7 +214,8 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		return nil, err
 	}
 
-	front := a.frontWindow()
+	front := a.referenceWindow()
+	foreground, _, _ := procGetForegroundWindow.Call()
 
 	sw, err := a.newWebView(spec)
 	if err != nil {
@@ -250,12 +263,13 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 
 	applyDarkTitleBar(hwnd)
 
-	if front == nil && !spec.noSavedPlacement {
+	switch placementFor(front != nil, spec.noSavedPlacement, spec.floating()) {
+	case placeRestore:
 		if a.dataPath != "" {
 			sw.placementPath = filepath.Join(a.dataPath, "window.json")
 			restorePlacement(hwnd, sw.placementPath)
 		}
-	} else {
+	case placeCascade:
 		cascadeFrom(hwnd, front.hwnd, spec.sized)
 	}
 
@@ -273,6 +287,13 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	sw.auxiliary = hooks != nil && hooks.auxiliary
 	sw.keepInWorkArea = spec.keepInWorkArea
 	sw.workAreaInsets = spec.workAreaInsets
+
+	if spec.floating() {
+		if err := a.makeFloating(sw, spec, foreground); err != nil {
+			sw.close()
+			return nil, err
+		}
+	}
 	if !hooks.empty() {
 		if hooks.renderer != nil {
 			hooks.renderer.attach(newDCDevice(hwnd))
@@ -284,7 +305,12 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	}
 
 	a.windows = append(a.windows, sw)
-	a.active = sw // go-webview2 showed it activated, before the shell's procedure saw it
+
+	// go-webview2 showed an ordinary window activated, before the shell's
+	// procedure saw it. A floating one does not become the window to cascade from.
+	if !sw.floating {
+		a.active = sw
+	}
 
 	w.Navigate(address)
 	sw.reveal.arm(w, dispatch)
@@ -353,16 +379,34 @@ func (sw *shellWindow) close() {
 }
 
 func (sw *shellWindow) bringToFront() {
+	sw.present(!sw.noActivate)
+}
+
+// present shows the window and, when activate is set, makes it the active one.
+// A window opened Hidden gets its web view switched on by the first call.
+func (sw *shellWindow) present(activate bool) {
+	if sw.deferred {
+		sw.deferred = false
+		setWebViewVisible(sw.chromium, true)
+	}
+
 	if v, _, _ := procIsWindowVisible.Call(sw.hwnd); v == 0 {
-		procShowWindow.Call(sw.hwnd, swShow)
+		cmd := uintptr(swShow)
+		if !activate {
+			cmd = swShowNoActivate
+		}
+
+		procShowWindow.Call(sw.hwnd, cmd)
 	}
 
 	if isIconic(sw.hwnd) {
 		procShowWindow.Call(sw.hwnd, swRestore)
 	}
 
-	procSetForegroundWindow.Call(sw.hwnd)
-	sw.app.active = sw
+	if activate {
+		procSetForegroundWindow.Call(sw.hwnd)
+		sw.app.active = sw
+	}
 }
 
 // subclass puts the shell's window procedure in front of go-webview2's. The
@@ -473,6 +517,18 @@ func shellWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 			return htClient
 		}
 
+	case wmEraseBkgnd:
+		// The class brush would paint over the transparent pixels.
+		if sw.transparent {
+			return 1
+		}
+
+	case wmTimer:
+		if wp == clickThroughTimerID {
+			sw.updateClickThrough()
+			return 0
+		}
+
 	case wmMoving:
 		// lp points to the rectangle the window is about to take.
 		if sw.keepInWorkArea && lp != 0 {
@@ -484,6 +540,32 @@ func shellWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 
 	r, _, _ := procCallWindowProc.Call(sw.original, hwnd, msg, wp, lp)
 	return r
+}
+
+// newWindowPlacement is where a new window goes: back to its saved position,
+// next to the window in front, or wherever Windows puts it.
+type newWindowPlacement int
+
+const (
+	placeDefault newWindowPlacement = iota
+	placeRestore
+	placeCascade
+)
+
+// placementFor decides from whether another window is open: the first window
+// restores its saved position unless it opted out, and a later one cascades.
+// A floating window is placed by the app and none of this applies.
+func placementFor(hasFront, noSavedPlacement, floating bool) newWindowPlacement {
+	switch {
+	case floating:
+		return placeDefault
+	case hasFront:
+		return placeCascade
+	case noSavedPlacement:
+		return placeDefault
+	default:
+		return placeRestore
+	}
 }
 
 // cascadeFrom places a further window offset from the one in front, at its

@@ -25,6 +25,13 @@ type windowSpec struct {
 	keepInWorkArea   bool
 	workAreaInsets   Insets
 	noSavedPlacement bool
+
+	hidden      bool
+	frameless   bool
+	transparent bool
+	alwaysOnTop bool
+	skipTaskbar bool
+	noActivate  bool
 }
 
 func specOf(opts WindowOptions) windowSpec {
@@ -43,10 +50,26 @@ func specOf(opts WindowOptions) windowSpec {
 		keepInWorkArea:   opts.KeepInWorkArea,
 		workAreaInsets:   opts.WorkAreaInsets,
 		noSavedPlacement: opts.NoSavedPlacement,
+
+		hidden:      opts.Hidden,
+		frameless:   opts.Frameless,
+		transparent: opts.Transparent,
+		alwaysOnTop: opts.AlwaysOnTop,
+		skipTaskbar: opts.SkipTaskbar,
+		noActivate:  opts.NoActivate,
 	}
 }
 
+// floating reports whether the window is one the app places itself.
+func (s windowSpec) floating() bool {
+	return s.hidden || s.frameless || s.transparent || s.alwaysOnTop || s.skipTaskbar || s.noActivate
+}
+
 func (s windowSpec) validate() error {
+	if s.transparent && !s.frameless {
+		return errors.New("shell: Transparent needs Frameless: a window with a frame is not transparent")
+	}
+
 	if s.path != "" {
 		// An absolute path on the app's own origin, nothing that could name
 		// another host or carry a query that bypasses Params.
@@ -97,6 +120,13 @@ type resolvedSpec struct {
 	keepInWorkArea   bool
 	workAreaInsets   Insets
 	noSavedPlacement bool
+
+	hidden      bool
+	frameless   bool
+	transparent bool
+	alwaysOnTop bool
+	skipTaskbar bool
+	noActivate  bool
 }
 
 // resolveSpec lays a window's options over the app's. The microphone is
@@ -105,6 +135,10 @@ type resolvedSpec struct {
 func resolveSpec(app Options, s windowSpec) (resolvedSpec, error) {
 	if s.fixed && app.TitleBar.Overlay {
 		return resolvedSpec{}, errors.New("shell: Fixed cannot be combined with TitleBar.Overlay, whose caption buttons resize the window")
+	}
+
+	if s.frameless && app.TitleBar.Overlay {
+		return resolvedSpec{}, errors.New("shell: Frameless cannot be combined with TitleBar.Overlay, which draws the window's caption buttons")
 	}
 
 	return resolvedSpec{
@@ -123,7 +157,19 @@ func resolveSpec(app Options, s windowSpec) (resolvedSpec, error) {
 		keepInWorkArea:   s.keepInWorkArea,
 		workAreaInsets:   s.workAreaInsets,
 		noSavedPlacement: s.noSavedPlacement,
+
+		hidden:      s.hidden,
+		frameless:   s.frameless,
+		transparent: s.transparent,
+		alwaysOnTop: s.alwaysOnTop,
+		skipTaskbar: s.skipTaskbar,
+		noActivate:  s.noActivate,
 	}, nil
+}
+
+// floating reports whether the window is one the app places itself.
+func (s resolvedSpec) floating() bool {
+	return windowSpec{hidden: s.hidden, frameless: s.frameless, transparent: s.transparent, alwaysOnTop: s.alwaysOnTop, skipTaskbar: s.skipTaskbar, noActivate: s.noActivate}.floating()
 }
 
 // withPath replaces the path of address, keeping its query.
