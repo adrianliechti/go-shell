@@ -55,7 +55,7 @@ func TestMain(m *testing.M) {
 		shell.Quit()
 	}()
 
-	if err := shell.Run(shell.Options{Title: "livetest", Handler: handler, Width: 320, Height: 240}); err != nil {
+	if err := shell.Run(shell.Options{Title: "livetest", Handler: handler, Width: 320, Height: 240, OnDisplaysChanged: func() { displayChanges.Add(1) }}); err != nil {
 		fmt.Fprintln(os.Stderr, "livetest:", err)
 		os.Exit(1)
 	}

@@ -42,6 +42,7 @@ const (
 	wmClose         = 0x0010
 	wmContextMenu   = 0x007B
 	wmDisplayChange = 0x007E
+	spiSetWorkArea  = 0x002F // wParam of the WM_SETTINGCHANGE that follows a taskbar move
 	wmNCDestroy     = 0x0082
 	wmApp           = 0x8000 // go-webview2's Dispatch posts it to the thread
 	wmShellWake     = wmApp + 0x40
@@ -112,6 +113,8 @@ type winApp struct {
 	created  int // web views created, to explain a missing runtime only once
 	creating int // window creations in progress; window requests wait for them
 	stopping bool
+
+	displayEvents callbacks // Options.OnDisplaysChanged, in order, off the main thread
 }
 
 func moduleHandle() uintptr {
@@ -426,6 +429,10 @@ func (a *winApp) finish() {
 
 func appWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 	if a := theApp; a != nil && hwnd == a.hwnd {
+		if a.opts.OnDisplaysChanged != nil && (msg == wmDisplayChange || (msg == wmSettingChange && wp == spiSetWorkArea)) {
+			a.displayEvents.post(a.opts.OnDisplaysChanged)
+		}
+
 		switch {
 		case msg == wmCopyData && a.opts.instance != "":
 			return a.receiveBrowserURLs((*copyData)(unsafe.Pointer(lp)))

@@ -260,6 +260,32 @@ shell.CreateWindow(shell.WindowOptions{
 `SetBounds` is not limited by `KeepInWorkArea`: it limits the user, not the
 app. A window that sets `Width` or `Height` keeps that size when it cascades.
 
+### Displays
+
+`Displays` lists the connected monitors in the same screen pixels as
+`Window.Bounds`, so a window and a display can be compared directly.
+`DisplayAt` finds the display that holds a point, or the nearest one, and
+`CursorPosition` is the pointer. They can be called from any goroutine.
+
+```go
+at, _ := shell.CursorPosition()
+d, _ := shell.DisplayAt(at)
+
+// Centered in the work area of the display under the pointer.
+w.SetBounds(shell.Rect{
+    X:      d.WorkArea.X + (d.WorkArea.Width-640)/2,
+    Y:      d.WorkArea.Y + d.WorkArea.Height/5,
+    Width:  640,
+    Height: 400,
+})
+```
+
+A `Display` has `Bounds`, `WorkArea` (without the taskbar), `Scale` (1.5 for
+150%) and `Primary`. `Options.OnDisplaysChanged` runs when a display is
+added, removed, rearranged or changes resolution, or when the taskbar changes
+a work area; read the new layout with `Displays`. Windows only, like window
+handles.
+
 ### Context menus
 
 `ShowContextMenu` opens a native context menu at the mouse pointer and waits

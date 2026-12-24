@@ -121,6 +121,12 @@ type Options struct {
 	// with Renderer, which belongs to the initial window.
 	Hidden bool
 
+	// OnDisplaysChanged runs when a display is added, removed, rearranged or
+	// changes its resolution, or when the taskbar changes a work area. Read
+	// the new layout with Displays. It runs one call at a time on a goroutine
+	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
+	OnDisplaysChanged func()
+
 	shutdown func()
 
 	// trayURL is the popover's address: the start address with Tray.Params.
@@ -169,6 +175,10 @@ func Run(opts Options) error {
 
 	if opts.Hidden && opts.Tray == nil {
 		return errors.New("shell: Hidden requires Tray")
+	}
+
+	if opts.OnDisplaysChanged != nil && !windowHandles {
+		return errors.ErrUnsupported
 	}
 
 	if opts.Hidden && opts.Renderer != nil {
