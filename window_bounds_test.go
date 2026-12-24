@@ -8,10 +8,14 @@ import (
 // fakeControl is the part of windowControl these tests do not look at.
 type fakeControl struct{}
 
-func (fakeControl) show() error   { return nil }
-func (fakeControl) hide() error   { return nil }
-func (fakeControl) close() error  { return nil }
-func (fakeControl) visible() bool { return true }
+func (fakeControl) show() error         { return nil }
+func (fakeControl) showInactive() error { return nil }
+func (fakeControl) hide() error         { return nil }
+func (fakeControl) close() error        { return nil }
+func (fakeControl) visible() bool       { return true }
+
+func (fakeControl) setClickThrough(bool) error         { return nil }
+func (fakeControl) setInteractiveRegions([]Rect) error { return nil }
 
 func TestBoundsForwardToThePlatform(t *testing.T) {
 	ctl := &boundsControl{rect: Rect{X: 1, Y: 2, Width: 30, Height: 40}}

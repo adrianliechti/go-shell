@@ -286,6 +286,70 @@ added, removed, rearranged or changes resolution, or when the taskbar changes
 a work area; read the new layout with `Displays`. Windows only, like window
 handles.
 
+### Floating windows
+
+A launcher, a status pill or an overlay is a window the app places itself and
+that does not behave like a document window. These options build one:
+
+```go
+w, err := shell.CreateWindow(shell.WindowOptions{
+    Path:        "/launcher",
+    Hidden:      true,  // load the page now, show it on a hotkey
+    Frameless:   true,  // no title bar or border: the page fills the window
+    Transparent: true,  // transparent page pixels show what is behind
+    AlwaysOnTop: true,
+    SkipTaskbar: true,  // no taskbar button, not in Alt+Tab
+    NoActivate:  true,  // clicking or showing never takes the keyboard focus
+    Width:       640, Height: 400,
+})
+
+w.SetBounds(shell.Rect{X: 640, Y: 200, Width: 640, Height: 400})
+w.ShowInactive() // visible, and the app the user is typing in keeps the focus
+```
+
+`Hidden` opens the window without showing it, but its page loads, so the first
+`Show` or `ShowInactive` has nothing left to wait for. It needs `CreateWindow`:
+`OpenWindow` returns no handle to show it with. `Show` activates a window
+unless it was opened with `NoActivate`, which makes `Show` behave like
+`ShowInactive`. Creating a window with `NoActivate` or `Hidden` gives the focus
+back to where it was, if opening it moved the focus to one of the app's own
+windows.
+
+`Transparent` needs `Frameless` and a page whose background is transparent
+(`background: transparent`); the window composites it with per-pixel alpha, so
+the page draws its own shadow and rounded corners. A frameless window has no
+frame to drag by and cannot be resized by the user; move it with `SetBounds`.
+`Frameless` cannot be combined with `TitleBar.Overlay`.
+
+A floating window is not placed like a document window: it does not cascade,
+does not restore or save a position, is never the target of `ShowWindow` (the
+tray's call), and a new document window does not open next to it. Like window
+handles, these options are available on Windows.
+
+#### Click-through
+
+An overlay that must not block the app under it passes the mouse through
+itself, except where it has controls of its own:
+
+```go
+w.SetInteractiveRegions([]shell.Rect{
+    {X: 8, Y: 8, Width: 120, Height: 36},   // pixels of the window, 0,0 = its top-left
+})
+w.SetClickThrough(true)
+```
+
+Everything outside the regions is click-through, for windows of other apps too;
+without regions the whole window is. A page's CSS pixels count as
+`devicePixelRatio` pixels each, so measure its buttons with
+`getBoundingClientRect()` and multiply. `SetInteractiveRegions` can follow the
+page as its layout changes. Windows delivers no mouse messages to a
+click-through window, so the shell follows the pointer instead and switches the
+window at the edge of a region. That takes up to about 16 ms: a click in the very
+first moment after the pointer enters a region can still reach the window behind.
+While a mouse button is held nothing changes, so a drag that starts on a control
+and leaves its region carries on, and one that starts outside belongs to the
+window behind. This works together with `Transparent`.
+
 ### Context menus
 
 `ShowContextMenu` opens a native context menu at the mouse pointer and waits

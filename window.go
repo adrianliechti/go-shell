@@ -27,11 +27,14 @@ type Window struct {
 // native work on the main thread and returns when it is done.
 type windowControl interface {
 	show() error
+	showInactive() error
 	hide() error
 	close() error
 	visible() bool
 	bounds() (Rect, error)
 	setBounds(Rect) error
+	setClickThrough(bool) error
+	setInteractiveRegions([]Rect) error
 }
 
 // Rect is a rectangle in screen pixels: the unit Windows positions windows in,
@@ -76,13 +79,25 @@ func (w *Window) Handle() uintptr {
 }
 
 // Show makes the window visible, restores it if it was minimized and brings it
-// to the front.
+// to the front. A window opened with NoActivate is shown without taking the
+// focus, like ShowInactive.
 func (w *Window) Show() error {
 	if w.closed.Load() {
 		return ErrWindowClosed
 	}
 
 	return w.ctl.show()
+}
+
+// ShowInactive makes the window visible without activating it: the app the user
+// is working in keeps the keyboard focus. A window opened Hidden is shown for
+// the first time this way too.
+func (w *Window) ShowInactive() error {
+	if w.closed.Load() {
+		return ErrWindowClosed
+	}
+
+	return w.ctl.showInactive()
 }
 
 // Hide takes the window off the screen without closing it. Show brings it back
@@ -136,6 +151,41 @@ func (w *Window) SetBounds(r Rect) error {
 	}
 
 	return w.ctl.setBounds(r)
+}
+
+// SetClickThrough makes the window pass mouse input to whatever is behind it,
+// so a transparent overlay does not block the app under it. The interactive
+// regions (SetInteractiveRegions) are the exception: the window takes the mouse
+// there, so its buttons work. Without regions the whole window is click-through.
+//
+// The shell follows the pointer to switch between the two, which takes up to
+// about 16 ms: a click in the very first moment after the pointer enters a
+// region can still go to the window behind. The state never changes while a
+// mouse button is held, so a drag that leaves a region carries on.
+func (w *Window) SetClickThrough(on bool) error {
+	if w.closed.Load() {
+		return ErrWindowClosed
+	}
+
+	return w.ctl.setClickThrough(on)
+}
+
+// SetInteractiveRegions sets the parts of a click-through window that still take
+// the mouse, in pixels of the window: its top-left corner is 0,0, and a page's
+// CSS pixels count as devicePixelRatio pixels each. They replace the earlier
+// regions and apply whenever the window is click-through, now or later.
+func (w *Window) SetInteractiveRegions(regions []Rect) error {
+	if w.closed.Load() {
+		return ErrWindowClosed
+	}
+
+	for _, r := range regions {
+		if r.Width <= 0 || r.Height <= 0 {
+			return errors.New("shell: an interactive region needs a positive width and height")
+		}
+	}
+
+	return w.ctl.setInteractiveRegions(append([]Rect(nil), regions...))
 }
 
 // markClosed is called when the native window is gone.

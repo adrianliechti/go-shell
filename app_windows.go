@@ -361,13 +361,29 @@ func (a *winApp) handleRequest(r windowRequest) error {
 }
 
 // showTarget skips auxiliary windows for ShowWindow and OS links. They still
-// receive commands and dialogs when in front.
+// receive commands and dialogs when in front. Floating windows are shown by
+// the app that placed them.
 func (a *winApp) showTarget() *shellWindow {
-	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.auxiliary {
+	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.auxiliary && !sw.floating {
 		return sw
 	}
 	for i := len(a.windows) - 1; i >= 0; i-- {
-		if sw := a.windows[i]; !sw.closed && !sw.auxiliary {
+		if sw := a.windows[i]; !sw.closed && !sw.auxiliary && !sw.floating {
+			return sw
+		}
+	}
+	return nil
+}
+
+// referenceWindow is the window a new ordinary window is placed relative to:
+// the one in front, or the newest, never a floating one, which sits wherever
+// the app put it.
+func (a *winApp) referenceWindow() *shellWindow {
+	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.floating {
+		return sw
+	}
+	for i := len(a.windows) - 1; i >= 0; i-- {
+		if sw := a.windows[i]; !sw.closed && !sw.floating {
 			return sw
 		}
 	}

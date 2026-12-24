@@ -38,7 +38,16 @@ func TestMain(m *testing.M) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() { close(ready) })
 		served.record(r.URL.RequestURI())
-		fmt.Fprint(w, "<!doctype html><title>live</title><p>live")
+
+		switch r.URL.Path {
+		case "/blue":
+			fmt.Fprint(w, `<!doctype html><title>blue</title><body style="margin:0;background:#00f">`)
+		case "/float":
+			// Transparent, except for a red square in the top-left corner.
+			fmt.Fprint(w, `<!doctype html><title>float</title><body style="margin:0;background:transparent"><div style="width:40px;height:40px;background:#f00"></div>`)
+		default:
+			fmt.Fprint(w, "<!doctype html><title>live</title><p>live")
+		}
 	})
 
 	code := make(chan int, 1)
