@@ -428,7 +428,7 @@ func (a *winApp) openPopover() error {
 		}
 	}()
 
-	sw, err := a.newWebView(a.opts.Tray.Width, a.opts.Tray.Height, false)
+	sw, err := a.newWebView(resolvedSpec{title: a.opts.Title, width: a.opts.Tray.Width, height: a.opts.Tray.Height, microphone: a.opts.Microphone})
 	if err != nil {
 		return err
 	}

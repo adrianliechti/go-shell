@@ -112,6 +112,8 @@ const (
 	smCyCaption      = 4
 	smCxMinTrack     = 34
 	smCyMinTrack     = 35
+	smCxMaxTrack     = 59
+	smCyMaxTrack     = 60
 	smCxSizeFrame    = 32
 	smCySizeFrame    = 33
 	smCxPaddedBorder = 92

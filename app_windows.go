@@ -167,6 +167,10 @@ func requestWindow(params map[string]string, show bool, hooks *windowHooks) erro
 	}
 
 	address, err := windowURL(mainQueue.startURL, params)
+	if err == nil && hooks != nil {
+		address, err = withPath(address, hooks.spec.path)
+	}
+
 	if err != nil {
 		mainQueue.Unlock()
 		return err
