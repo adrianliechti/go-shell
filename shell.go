@@ -121,6 +121,12 @@ type Options struct {
 	// with Renderer, which belongs to the initial window.
 	Hidden bool
 
+	// OnDisplaysChanged runs when a display is added, removed, rearranged or
+	// changes its resolution, or when the taskbar changes a work area. Read
+	// the new layout with Displays. It runs one call at a time on a goroutine
+	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
+	OnDisplaysChanged func()
+
 	shutdown func()
 
 	// trayURL is the popover's address: the start address with Tray.Params.
@@ -169,6 +175,10 @@ func Run(opts Options) error {
 
 	if opts.Hidden && opts.Tray == nil {
 		return errors.New("shell: Hidden requires Tray")
+	}
+
+	if opts.OnDisplaysChanged != nil && !windowHandles {
+		return errors.ErrUnsupported
 	}
 
 	if opts.Hidden && opts.Renderer != nil {
@@ -297,6 +307,58 @@ type WindowOptions struct {
 	// OnClose runs on a goroutine of its own after the window closed, to
 	// release what the app keeps for the window.
 	OnClose func()
+
+	// HideOnClose hides the window when the user closes it, instead of
+	// destroying it; Window.Show brings it back with its page intact. The app
+	// keeps running while such a window exists, until Quit or Window.Close.
+	// Windows only: elsewhere OpenWindow and CreateWindow return
+	// errors.ErrUnsupported.
+	HideOnClose bool
+
+	// OnFocusChange runs when the window gains or loses the keyboard focus,
+	// in order, on a goroutine of its own. Windows only, like HideOnClose.
+	OnFocusChange func(focused bool)
+
+	// The options below shape this window alone. Zero values keep the app's
+	// (Options). They are Windows only, like HideOnClose: elsewhere OpenWindow
+	// and CreateWindow return errors.ErrUnsupported when one is set.
+
+	// Title replaces Options.Title in this window's title bar.
+	Title string
+
+	// Path opens this page of the app instead of its start page, an absolute
+	// path such as "/settings". Params are added to its query.
+	Path string
+
+	// Width and Height replace Options.Width and Options.Height, in logical
+	// pixels.
+	Width, Height int
+
+	// MinWidth and MinHeight replace Options.MinWidth and Options.MinHeight.
+	// MaxWidth and MaxHeight limit how large the window can become; a limit
+	// on one axis alone leaves the other at the system's largest window.
+	MinWidth, MinHeight, MaxWidth, MaxHeight int
+
+	// Fixed makes the window unresizable and removes its maximize button. It
+	// cannot be combined with Options.TitleBar.Overlay.
+	Fixed bool
+
+	// Microphone lets pages in this window capture audio, as
+	// Options.Microphone does for every window. It can add the permission,
+	// not remove what Options grants.
+	Microphone bool
+
+	// KeepInWorkArea keeps the window inside the work area (the display minus
+	// the taskbar) of the display under the pointer while the user drags it.
+	// WorkAreaInsets are margins of the window, such as a transparent shadow,
+	// that may reach beyond the edge. Window.SetBounds is not limited.
+	KeepInWorkArea bool
+	WorkAreaInsets Insets
+
+	// NoSavedPlacement stops this window from restoring and saving its
+	// position, which the window that opens while no other is open does
+	// by default.
+	NoSavedPlacement bool
 }
 
 // OpenWindow opens another window of the running app, like NewWindow, with
@@ -304,11 +366,24 @@ type WindowOptions struct {
 // page loads, so the page's requests can create surfaces. OpenWindow must be
 // called while Run is active and never from the main goroutine.
 func OpenWindow(opts WindowOptions) error {
+	return openWindowWithOptions(opts, nil)
+}
+
+func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 	if !running.Load() {
 		return errWindowNotRunning
 	}
 
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary}
+	spec := specOf(opts)
+	if err := spec.validate(); err != nil {
+		return err
+	}
+
+	if (opts.HideOnClose || opts.OnFocusChange != nil || spec != (windowSpec{})) && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange, window: handle, spec: spec}
 	if w.renderer != nil {
 		if err := w.renderer.claim(); err != nil {
 			return err
@@ -330,15 +405,29 @@ func OpenWindow(opts WindowOptions) error {
 
 // windowHooks is what the Go side keeps of an open window.
 type windowHooks struct {
-	renderer   *Renderer
-	onClose    func()
-	onOpenURLs func([]string)
-	auxiliary  bool
-	once       sync.Once
+	renderer    *Renderer
+	onClose     func()
+	onOpenURLs  func([]string)
+	auxiliary   bool
+	hideOnClose bool
+	onFocus     func(focused bool)
+	spec        windowSpec
+	window      *Window // set by CreateWindow
+	events      callbacks
+	once        sync.Once
 }
 
 func (w *windowHooks) empty() bool {
-	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil)
+	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil && w.onFocus == nil && w.window == nil && !w.hideOnClose && w.spec == windowSpec{})
+}
+
+// windowSpec is the window's own options; the zero spec without hooks.
+func (w *windowHooks) windowSpec() windowSpec {
+	if w == nil {
+		return windowSpec{}
+	}
+
+	return w.spec
 }
 
 // closed releases the window's renderer and runs its callback, once, when
@@ -349,6 +438,10 @@ func (w *windowHooks) closed() {
 	}
 
 	w.once.Do(func() {
+		if w.window != nil {
+			w.window.markClosed()
+		}
+
 		if w.renderer != nil {
 			w.renderer.detach()
 		}

@@ -113,7 +113,7 @@ err := shell.NewWindow(map[string]string{"document": "notes.md"})
 app is shutting down. All windows share the app's handler and session. Without
 a tray (below) the app quits when the last window closes. On macOS each window
 takes its page's `<title>` for the Window menu; on Windows windows are titled
-`Title`.
+`Title`, or `WindowOptions.Title` (see [Per-window options](#per-window-options)).
 
 `OpenWindow` opens one with options: its own `Renderer` for
 [native surfaces](#native-drawing-surfaces), attached before the page loads,
@@ -164,6 +164,127 @@ windows remain, the app callback can open one from a goroutine.
   instance for the same `BrowserOptions.Profile`.
 
 The user chooses their default browser in system settings.
+
+### Window handles
+
+`CreateWindow` opens a window like `OpenWindow` and returns a `*Window` to
+control it later. This is for apps that keep a window around, such as a
+launcher that appears on a hotkey and disappears when it loses focus.
+
+```go
+// The first focus change arrives while the window opens, before CreateWindow
+// returns, so the callback must cope with the handle not being stored yet.
+var launcher atomic.Pointer[shell.Window]
+
+w, err := shell.CreateWindow(shell.WindowOptions{
+    HideOnClose: true, // the close button hides the window instead
+    OnFocusChange: func(focused bool) {
+        if w := launcher.Load(); w != nil && !focused {
+            w.Hide()
+        }
+    },
+})
+launcher.Store(w)
+
+w.Show()   // visible, restored if minimized, in front
+w.Hide()   // off screen, page and state kept
+w.Close()  // destroys it, also with HideOnClose
+w.Visible()
+w.Handle() // the HWND, for Win32 calls the shell does not wrap
+```
+
+With `HideOnClose` the app keeps running while the window exists, until
+`Quit` or `Window.Close`. `OnFocusChange` callbacks run one at a time, in
+order, on a goroutine of their own. Methods after the window closed return
+`ErrWindowClosed`; `Close` is then a no-op. Window handles are available on
+Windows. On macOS `CreateWindow` returns `errors.ErrUnsupported`, as do
+`OpenWindow` with `HideOnClose` or `OnFocusChange`.
+
+### Per-window options
+
+A window can differ from the app's defaults in `Options`. Zero values keep
+the default.
+
+```go
+shell.OpenWindow(shell.WindowOptions{
+    Title:      "Settings",
+    Path:       "/settings",             // instead of the start page
+    Params:     map[string]string{"tab": "audio"},
+    Width:      520, Height: 640,
+    MinWidth:   400, MinHeight: 480,
+    MaxWidth:   800, MaxHeight: 900,    // one axis alone is fine
+    Fixed:      false,                  // true: no sizing frame or maximize
+    Microphone: true,                   // only this window may capture audio
+})
+```
+
+`Path` must be an absolute path on the app's origin (`/settings`, not a URL,
+query or fragment; use `Params` for the query). A window that sets `Width` or
+`Height` keeps that size when it opens next to another window instead of
+taking that window's size. `Microphone` can add the permission to one window
+while `Options.Microphone` stays off, but cannot take it away from a window
+when the option is on. `Fixed` cannot be combined with `TitleBar.Overlay`.
+Like window handles, these are available on Windows; elsewhere setting one
+makes `OpenWindow` and `CreateWindow` return `errors.ErrUnsupported`.
+
+### Window bounds
+
+`Window.Bounds` and `Window.SetBounds` read and set the window's outer
+rectangle in screen pixels. They are not scaled by the display's DPI and use
+the virtual screen's origin, the top-left of the primary display, so a display
+to its left has negative X. `SetBounds` also works while the window is hidden,
+without showing it, and on a maximized or minimized window it changes the
+rectangle the window returns to.
+
+```go
+r, _ := w.Bounds()
+w.SetBounds(shell.Rect{X: r.X + 40, Y: r.Y, Width: r.Width, Height: r.Height})
+```
+
+Three options shape where a window may be:
+
+```go
+shell.CreateWindow(shell.WindowOptions{
+    // Dragging cannot take the window off the work area (the display minus
+    // the taskbar) of the display under the pointer. The insets are margins,
+    // such as a transparent shadow, that may reach past the edge.
+    KeepInWorkArea: true,
+    WorkAreaInsets: shell.Insets{Top: 20, Right: 20, Bottom: 20, Left: 20},
+
+    // The window that opens while no other is open restores its last
+    // position and saves it when it closes; this turns that off.
+    NoSavedPlacement: true,
+})
+```
+
+`SetBounds` is not limited by `KeepInWorkArea`: it limits the user, not the
+app. A window that sets `Width` or `Height` keeps that size when it cascades.
+
+### Displays
+
+`Displays` lists the connected monitors in the same screen pixels as
+`Window.Bounds`, so a window and a display can be compared directly.
+`DisplayAt` finds the display that holds a point, or the nearest one, and
+`CursorPosition` is the pointer. They can be called from any goroutine.
+
+```go
+at, _ := shell.CursorPosition()
+d, _ := shell.DisplayAt(at)
+
+// Centered in the work area of the display under the pointer.
+w.SetBounds(shell.Rect{
+    X:      d.WorkArea.X + (d.WorkArea.Width-640)/2,
+    Y:      d.WorkArea.Y + d.WorkArea.Height/5,
+    Width:  640,
+    Height: 400,
+})
+```
+
+A `Display` has `Bounds`, `WorkArea` (without the taskbar), `Scale` (1.5 for
+150%) and `Primary`. `Options.OnDisplaysChanged` runs when a display is
+added, removed, rearranged or changes resolution, or when the taskbar changes
+a work area; read the new layout with `Displays`. Windows only, like window
+handles.
 
 ### Context menus
 
