@@ -53,11 +53,18 @@ func webViewCore(w webview2.WebView) (*comObject, error) {
 // Only top-level navigation is intercepted, leaving embedded content alone.
 // Its work runs through dispatch, after the event returns.
 func installNavigationPolicy(w webview2.WebView, base *url.URL, dispatch func(func())) (func(), error) {
+	return installNavigationPolicyAllowing(w, func(rawURL string, _ bool) bool { return isAppNavigation(base, rawURL) }, dispatch)
+}
+
+// installNavigationPolicyAllowing keeps the navigations allow accepts in the
+// web view and sends the rest to the default browser. allow also sees whether a
+// popup asks.
+func installNavigationPolicyAllowing(w webview2.WebView, allow func(rawURL string, popup bool) bool, dispatch func(func())) (func(), error) {
 	core, err := webViewCore(w)
 	if err != nil {
 		return nil, err
 	}
-	stop, err := subscribeNavigation(core, base, dispatch, w.Navigate, openExternalURL)
+	stop, err := subscribeNavigationAllowing(core, allow, dispatch, w.Navigate, openExternalURL)
 	if err != nil {
 		core.call(comRelease)
 		return nil, err
@@ -69,13 +76,17 @@ func installNavigationPolicy(w webview2.WebView, base *url.URL, dispatch func(fu
 }
 
 func subscribeNavigation(core *comObject, base *url.URL, dispatch func(func()), navigate, openExternal func(string)) (func(), error) {
+	return subscribeNavigationAllowing(core, func(rawURL string, _ bool) bool { return isAppNavigation(base, rawURL) }, dispatch, navigate, openExternal)
+}
+
+func subscribeNavigationAllowing(core *comObject, allow func(rawURL string, popup bool) bool, dispatch func(func()), navigate, openExternal func(string)) (func(), error) {
 	navigation := newWebViewEventHandler(iidNavigationStarting, func(args *comObject) uintptr {
 		rawURL, hr := navigationURI(args)
 		if int32(hr) < 0 {
 			args.call(navigationPutCancel, 1)
 			return hr
 		}
-		if isAppNavigation(base, rawURL) || rawURL == "about:blank" {
+		if allow(rawURL, false) || rawURL == "about:blank" {
 			return 0
 		}
 		if hr := args.call(navigationPutCancel, 1); int32(hr) < 0 {
@@ -96,7 +107,7 @@ func subscribeNavigation(core *comObject, base *url.URL, dispatch func(func()), 
 		}
 		// Dispatch after the event returns to avoid re-entering WebView2.
 		dispatch(func() {
-			if isAppNavigation(base, rawURL) {
+			if allow(rawURL, true) {
 				navigate(rawURL)
 			} else {
 				openExternal(rawURL)

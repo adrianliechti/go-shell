@@ -17,6 +17,8 @@ func (fakeControl) visible() bool       { return true }
 func (fakeControl) setClickThrough(bool) error          { return nil }
 func (fakeControl) setInteractiveRegions([]Rect) error  { return nil }
 func (fakeControl) setOverlayIcon([]byte, string) error { return nil }
+func (fakeControl) navigate(string) error               { return nil }
+func (fakeControl) showStatus(pageStatus) error         { return nil }
 
 func TestBoundsForwardToThePlatform(t *testing.T) {
 	ctl := &boundsControl{rect: Rect{X: 1, Y: 2, Width: 30, Height: 40}}
