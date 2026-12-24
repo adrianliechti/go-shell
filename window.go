@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"bytes"
 	"errors"
+	imagepng "image/png"
 	"sync"
 	"sync/atomic"
 )
@@ -35,6 +37,7 @@ type windowControl interface {
 	setBounds(Rect) error
 	setClickThrough(bool) error
 	setInteractiveRegions([]Rect) error
+	setOverlayIcon(png []byte, description string) error
 }
 
 // Rect is a rectangle in screen pixels: the unit Windows positions windows in,
@@ -186,6 +189,25 @@ func (w *Window) SetInteractiveRegions(regions []Rect) error {
 	}
 
 	return w.ctl.setInteractiveRegions(append([]Rect(nil), regions...))
+}
+
+// SetOverlayIcon puts a small badge, a PNG, over the window's taskbar button,
+// for a count, an alert or a state. The description is what a screen reader
+// announces. An empty png removes the badge. The window needs a taskbar button:
+// not one opened with SkipTaskbar, and not before the taskbar has seen it, in
+// which case the error says so. Windows only.
+func (w *Window) SetOverlayIcon(png []byte, description string) error {
+	if w.closed.Load() {
+		return ErrWindowClosed
+	}
+
+	if len(png) > 0 {
+		if _, err := imagepng.DecodeConfig(bytes.NewReader(png)); err != nil {
+			return errors.New("shell: the overlay icon must be a PNG")
+		}
+	}
+
+	return w.ctl.setOverlayIcon(append([]byte(nil), png...), description)
 }
 
 // markClosed is called when the native window is gone.
