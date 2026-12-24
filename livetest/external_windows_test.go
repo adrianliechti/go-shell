@@ -62,7 +62,7 @@ func (r *externalRequests) seen() (cookies, paths []string) {
 func externalOverBlue(t *testing.T) *shell.Window {
 	t.Helper()
 
-	blue := create(t, shell.WindowOptions{Path: "/blue", Frameless: true, NoActivate: true, Width: extW, Height: extH})
+	blue := create(t, shell.WindowOptions{Path: "/blue", Frameless: true, AlwaysOnTop: true, NoActivate: true, Width: extW, Height: extH})
 	if err := blue.SetBounds(shell.Rect{X: extX, Y: extY, Width: extW, Height: extH}); err != nil {
 		t.Fatal(err)
 	}
