@@ -499,6 +499,120 @@ open while the tray shows the main window. On macOS reopening the app
 from the Dock or Finder does the same. `Quit` closes the windows, runs
 `OnShutdown` and ends the app.
 
+#### Click handler and native menu (Windows)
+
+Instead of the popover, the tray can call into the app, and a right click can
+open a native menu:
+
+```go
+Tray: &shell.TrayOptions{
+        Icon:    icon,
+        OnClick: func() { shell.ShowWindow(nil) }, // no popover is created
+        Menu: []shell.MenuItem{
+                {Title: "Settings", Command: "settings"},
+                {Separator: true},
+                {Title: "Quit", Command: "quit"},
+        },
+        OnMenuCommand: func(command string) {
+                if command == "quit" {
+                        shell.Quit()
+                }
+        },
+},
+```
+
+`OnClick` and `OnMenuCommand` run on a goroutine of their own, in order, so
+they may call `ShowWindow`, `Quit` and the other functions that must not run
+on the main goroutine. Of a menu item only `Title`, `Command`, `Disabled` and
+`Separator` count, and every item needs a `Title` and a `Command`: an empty
+command means the user dismissed the menu. A right click on an icon without a
+`Menu` does what a left click does. `SetTrayMenu` replaces the menu while the
+app runs, for example to show or hide an item. These options are available on
+Windows; on macOS they make `Run` return `errors.ErrUnsupported`.
+
+### Global hotkeys
+
+`RegisterHotkey` makes a shortcut work in every app, also while none of your
+windows is focused:
+
+```go
+hk, err := shell.RegisterHotkey("Alt+Space", func() { toggleLauncher() })
+if err != nil {
+        // another app, or Windows itself, already uses it
+}
+
+defer hk.Unregister()
+```
+
+A shortcut is any of `Ctrl`, `Alt`, `Shift` and `Win` (also `Control`, `Option`,
+`Super`, `Cmd`), then one key: a letter or digit, `F1` to `F24`, or a name such as
+`Space`, `Enter`, `Tab`, `Esc`, `Delete`, `PageUp`, `Left` or `PrintScreen`. The
+function runs on a goroutine of its own, one call at a time and in order, and
+holding the keys down does not repeat it. Only one app can hold a shortcut: when
+it is taken, `RegisterHotkey` returns an error and registers nothing. Windows
+keeps some for itself, such as `Ctrl+Alt+Delete`. Like `NewWindow` it must be
+called while `Run` is active and never from the main goroutine. Windows only.
+
+### Single instance
+
+An app that should run once per user, with a tray icon for example, names itself:
+
+```go
+err := shell.Run(shell.Options{
+        Title:          "Example",
+        Handler:        mux,
+        SingleInstance: "com.example.app",
+        OnSecondInstance: func(args []string) {
+                // Another copy was started and turned away: args are its
+                // os.Args[1:]. Show the app, or act on a command.
+                shell.ShowWindow(nil)
+        },
+})
+
+if errors.Is(err, shell.ErrAlreadyRunning) {
+        return // the first copy has the arguments; this one just exits
+}
+```
+
+The first copy holds a lock Windows releases when the process ends, however it
+ends, and listens on a named pipe that only the same user can open and that
+refuses remote clients. A later copy sends its arguments through the pipe, waits
+for the first to confirm, and `Run` returns `ErrAlreadyRunning`. Each user
+session has its own app: the lock and the pipe are per user and session.
+`OnSecondInstance` runs on a goroutine of its own, one call at a time and in
+order, after the first window is open, so a copy started during startup is not
+lost. The arguments come from any process of the same user, so treat them as
+untrusted input, and a message over 1 MiB is refused. Windows only.
+
+### App identity and the taskbar badge
+
+`AppUserModelID` names the app for the taskbar: the buttons of all its windows
+group under it, and a pinned shortcut, toast notifications and jump lists find
+it. Use the ID of the app's Start menu shortcut, in the form `Company.Product`:
+at most 128 characters, no spaces. It is set before the first window exists.
+
+```go
+err := shell.Run(shell.Options{
+	Title:          "Example",
+	Handler:        mux,
+	AppUserModelID: "Example.App",
+})
+```
+
+A window can carry a small badge over its taskbar button, for a count, an alert
+or a state. The badge is a PNG, drawn at the size of a small icon with its
+colors kept, and the description is what a screen reader announces. An empty
+PNG removes it.
+
+```go
+err := w.SetOverlayIcon(redDot, "3 unread")
+err = w.SetOverlayIcon(nil, "") // clear
+```
+
+The window needs a taskbar button: not one opened with `SkipTaskbar`. The
+taskbar may take a moment to know a window just shown, and answers with an
+error until then. Windows only.
+
 ## Native drawing surfaces
 
 For a chart, video player, editor or other pixel content, pass a zero-value

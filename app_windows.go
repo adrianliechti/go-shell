@@ -115,6 +115,21 @@ type winApp struct {
 	stopping bool
 
 	displayEvents callbacks // Options.OnDisplaysChanged, in order, off the main thread
+
+	// The tray's native menu and the app's reactions to it, in order and off the
+	// main thread.
+	trayMenu   []MenuItem
+	trayEvents callbacks
+	menuOpen   bool
+
+	// chooseMenu shows a menu and returns the chosen command; trackMenu unless a
+	// test replaces it.
+	chooseMenu func(owner uintptr, items []MenuItem) string
+
+	// Global shortcuts by id, and the app's reactions to them, in order and off
+	// the main thread.
+	hotkeys      map[int]func()
+	hotkeyEvents callbacks
 }
 
 func moduleHandle() uintptr {
@@ -447,6 +462,11 @@ func appWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 	if a := theApp; a != nil && hwnd == a.hwnd {
 		if a.opts.OnDisplaysChanged != nil && (msg == wmDisplayChange || (msg == wmSettingChange && wp == spiSetWorkArea)) {
 			a.displayEvents.post(a.opts.OnDisplaysChanged)
+		}
+
+		if msg == wmHotkey {
+			a.hotkey(int(wp))
+			return 0
 		}
 
 		switch {

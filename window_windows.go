@@ -77,6 +77,7 @@ type shellWindow struct {
 	// A floating window is placed by the app; see WindowOptions.
 	floating    bool
 	noActivate  bool
+	skipTaskbar bool
 	transparent bool
 	deferred    bool // opened Hidden: the web view is switched off until the first Show
 

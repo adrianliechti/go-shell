@@ -32,6 +32,10 @@ const (
 // TestMain runs the shell's event loop here, on the main goroutine, and the
 // tests on another one, as an app would use it.
 func TestMain(m *testing.M) {
+	if code, ok := runAsSecondInstance(); ok {
+		os.Exit(code)
+	}
+
 	ready := make(chan struct{})
 	var once sync.Once
 
@@ -64,7 +68,7 @@ func TestMain(m *testing.M) {
 		shell.Quit()
 	}()
 
-	if err := shell.Run(shell.Options{Title: "livetest", Handler: handler, Width: 320, Height: 240, OnDisplaysChanged: func() { displayChanges.Add(1) }}); err != nil {
+	if err := shell.Run(shell.Options{Title: "livetest", Handler: handler, Width: 320, Height: 240, OnDisplaysChanged: func() { displayChanges.Add(1) }, Tray: trayOptions(), SingleInstance: instanceID, OnSecondInstance: secondArgs.add, AppUserModelID: appUserModelID}); err != nil {
 		fmt.Fprintln(os.Stderr, "livetest:", err)
 		os.Exit(1)
 	}

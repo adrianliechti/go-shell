@@ -50,6 +50,7 @@ func (a *winApp) makeFloating(sw *shellWindow, spec resolvedSpec, foreground uin
 
 	sw.floating = true
 	sw.noActivate = spec.noActivate
+	sw.skipTaskbar = spec.skipTaskbar
 	sw.transparent = spec.transparent
 
 	// The taskbar only notices a change of style on a hidden window.

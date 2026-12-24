@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -127,6 +128,26 @@ type Options struct {
 	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
 	OnDisplaysChanged func()
 
+	// SingleInstance makes the app run once per user session. It is a name for
+	// the app, such as "com.example.app". A second copy started while the first
+	// runs sends its command-line arguments to the first, and Run returns
+	// ErrAlreadyRunning in the second copy, which should then exit. Windows only:
+	// elsewhere Run returns errors.ErrUnsupported.
+	SingleInstance string
+
+	// OnSecondInstance receives the arguments (os.Args[1:]) of each copy that
+	// was started and turned away. It runs on a goroutine of its own, one call at
+	// a time and in order, once the first window is open, so it may call
+	// ShowWindow. It is for the app's own use of the arguments: they come from any
+	// process of the same user, so treat them as untrusted input.
+	OnSecondInstance func(args []string)
+
+	// AppUserModelID names the app for the taskbar: the buttons of its windows
+	// group under it, and a pinned shortcut, notifications and jump lists find
+	// it. Use the ID of the app's Start menu shortcut, in the form
+	// "Company.Product": at most 128 characters, no spaces. Windows only.
+	AppUserModelID string
+
 	shutdown func()
 
 	// trayURL is the popover's address: the start address with Tray.Params.
@@ -179,6 +200,37 @@ func Run(opts Options) error {
 
 	if opts.OnDisplaysChanged != nil && !windowHandles {
 		return errors.ErrUnsupported
+	}
+
+	if opts.AppUserModelID != "" {
+		if !windowHandles {
+			return errors.ErrUnsupported
+		}
+
+		if err := validateAppUserModelID(opts.AppUserModelID); err != nil {
+			return err
+		}
+	}
+
+	if opts.SingleInstance != "" || opts.OnSecondInstance != nil {
+		if !windowHandles {
+			return errors.ErrUnsupported
+		}
+
+		if opts.SingleInstance == "" {
+			return errors.New("shell: OnSecondInstance needs SingleInstance")
+		}
+
+		if len(opts.SingleInstance) > 200 {
+			return errors.New("shell: SingleInstance is longer than 200 characters")
+		}
+
+		release, err := acquireSingleInstance(opts.SingleInstance, os.Args[1:], opts.OnSecondInstance)
+		if err != nil {
+			return err
+		}
+
+		defer release()
 	}
 
 	if opts.Hidden && opts.Renderer != nil {
