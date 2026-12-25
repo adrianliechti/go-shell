@@ -225,12 +225,6 @@ func TestWindowURLRefusesTheToken(t *testing.T) {
 	}
 }
 
-func TestNewWindowNeedsTheShellRunning(t *testing.T) {
-	if err := NewWindow(nil); err == nil {
-		t.Fatal("NewWindow opened a window before Run")
-	}
-}
-
 func TestProtectKeepsTheParamsOfANewWindow(t *testing.T) {
 	secret, err := token()
 
@@ -268,16 +262,6 @@ func TestProtectKeepsTheParamsOfANewWindow(t *testing.T) {
 		if location := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || location != "/?project=%2Ftmp%2Fa" {
 			t.Errorf("existing cookie %t: got %d to %q, want 303 to the window's params", cookie != nil, rec.Code, location)
 		}
-	}
-}
-
-func TestOpenWindowNeedsTheShellRunning(t *testing.T) {
-	var r Renderer
-	if err := OpenWindow(WindowOptions{Renderer: &r}); err == nil {
-		t.Fatal("OpenWindow opened a window before Run")
-	}
-	if err := r.claim(); err != nil {
-		t.Fatalf("OpenWindow kept the renderer of a window it did not open: %v", err)
 	}
 }
 
@@ -320,9 +304,6 @@ func TestWindowHooksRunOnceWhenTheWindowCloses(t *testing.T) {
 	}
 	var none *windowHooks
 	none.closed() // a window without hooks
-	if !none.empty() || !(&windowHooks{}).empty() {
-		t.Fatal("hooks without renderer or callback are not empty")
-	}
 }
 
 func TestShowContextMenuValidatesItems(t *testing.T) {

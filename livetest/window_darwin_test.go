@@ -330,7 +330,7 @@ func panelApp() error {
 	loaded := sync.OnceFunc(func() { close(ready) })
 	go func() {
 		<-ready
-		panel, err := shell.CreateWindow(shell.WindowOptions{
+		panel, err := shell.NewWindow(shell.WindowOptions{
 			NoActivate: true, SkipTaskbar: true, Frameless: true, Width: 30, Height: 30,
 		})
 		if err == nil {

@@ -115,16 +115,21 @@ func TestWithPath(t *testing.T) {
 	}
 }
 
-func TestOpenWindowRejectsAnInvalidSpecBeforeOpeningAnything(t *testing.T) {
+func TestNewWindowRejectsInvalidOptions(t *testing.T) {
+	if !desktopSupported {
+		t.Skip("requires a desktop platform")
+	}
 	running.Store(true)
 	defer running.Store(false)
 
 	for name, opts := range map[string]WindowOptions{
-		"path":   {Path: "//evil.example"},
-		"bounds": {MinWidth: 900, MaxWidth: 800},
+		"path":     {Path: "//evil.example"},
+		"external": {External: true, Params: map[string]string{"a": "b"}},
+		"bounds":   {MinWidth: 900, MaxWidth: 800},
 	} {
-		if err := OpenWindow(opts); err == nil || !strings.Contains(err.Error(), "shell:") {
-			t.Errorf("%s: OpenWindow = %v, want a validation error", name, err)
+		w, err := NewWindow(opts)
+		if w != nil || err == nil || err == errWindowNotRunning {
+			t.Errorf("%s: NewWindow = %v, %v, want nil and a validation error", name, w, err)
 		}
 	}
 }

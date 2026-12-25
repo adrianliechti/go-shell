@@ -204,9 +204,9 @@ func TestInvalidOptionsAreRejectedWithoutOpeningAWindow(t *testing.T) {
 		"relative path":     {Path: "settings"},
 		"backslash in path": {Path: `/\evil`},
 	} {
-		if w, err := shell.CreateWindow(opts); err == nil {
+		if w, err := shell.NewWindow(opts); err == nil {
 			w.Close()
-			t.Errorf("%s: CreateWindow succeeded", name)
+			t.Errorf("%s: NewWindow succeeded", name)
 		}
 	}
 }

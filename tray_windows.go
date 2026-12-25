@@ -518,7 +518,7 @@ func (a *winApp) openPopover() error {
 		Title: a.opts.Title, Microphone: a.opts.Microphone,
 		Width: a.opts.Tray.Width, Height: a.opts.Tray.Height,
 	}
-	sw, err := a.newWebView(windowSpec{WindowOptions: opts}, nil)
+	sw, err := a.newWebView(windowSpec{WindowOptions: opts})
 	if err != nil {
 		return err
 	}

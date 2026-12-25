@@ -89,7 +89,10 @@ func main() {
 
 	// Opens another window of the example; the page reads the params from its URL.
 	mux.HandleFunc("POST /api/window", func(w http.ResponseWriter, r *http.Request) {
-		if err := shell.NewWindow(map[string]string{"opened": time.Now().Format(time.TimeOnly)}); err != nil {
+		_, err := shell.NewWindow(shell.WindowOptions{
+			Params: map[string]string{"opened": time.Now().Format(time.TimeOnly)},
+		})
+		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, errors.ErrUnsupported) {
 				status = http.StatusNotImplemented
@@ -270,7 +273,7 @@ const page = `<!doctype html>
 
 <section id="windowsDemo" hidden>
   <h2>Windows</h2>
-  <button onclick="newWindow()">shell.NewWindow()</button>
+  <button onclick="newWindow()">shell.NewWindow</button>
   <output id="windowOut"></output>
 </section>
 

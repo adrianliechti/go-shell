@@ -13,7 +13,7 @@ import (
 )
 
 // The first window and a window reopened from the Dock follow the same
-// setup as OpenWindow, including application-level page callbacks.
+// setup as NewWindow, including application-level page callbacks.
 //
 //export shellOpenAppWindow
 func shellOpenAppWindow(initial C.bool) C.bool {
@@ -43,14 +43,14 @@ func openWindow(hooks *windowHooks, show bool) error {
 	defer str.free()
 	in := s.WorkAreaInsets
 	options := C.ShellWindowOptions{
-		hooks: windowHandle(hooks), url: str.add(address), title: str.add(s.Title),
+		hooks: C.uintptr_t(cgo.NewHandle(hooks)), url: str.add(address), title: str.add(s.Title),
 		width: C.int(s.Width), height: C.int(s.Height),
 		minWidth: C.int(s.MinWidth), minHeight: C.int(s.MinHeight),
 		maxWidth: C.int(s.MaxWidth), maxHeight: C.int(s.MaxHeight),
-		sized: C.bool(s.sized), ownTitle: C.bool(hooks.WindowOptions.Title != ""),
+		sized: C.bool(s.sized), ownTitle: C.bool(hooks.Title != ""),
 		fixed: C.bool(s.Fixed), overlay: C.bool(s.overlay), microphone: C.bool(s.Microphone),
-		auxiliary: C.bool(hooks.Auxiliary), hideOnClose: C.bool(hooks.HideOnClose),
-		focusEvents: C.bool(hooks.OnFocusChange != nil), pageEvents: C.bool(hooks.OnPageEvent != nil),
+		auxiliary: C.bool(s.Auxiliary), hideOnClose: C.bool(s.HideOnClose),
+		focusEvents: C.bool(s.OnFocusChange != nil), pageEvents: C.bool(s.OnPageEvent != nil),
 		external:       C.bool(s.External),
 		keepInWorkArea: C.bool(s.KeepInWorkArea), noSavedPlacement: C.bool(s.NoSavedPlacement),
 		insets:   C.ShellInsets{C.int(in.Top), C.int(in.Right), C.int(in.Bottom), C.int(in.Left)},
@@ -58,7 +58,7 @@ func openWindow(hooks *windowHooks, show bool) error {
 		transparent: C.bool(s.Transparent), alwaysOnTop: C.bool(s.AlwaysOnTop),
 		skipTaskbar: C.bool(s.SkipTaskbar), noActivate: C.bool(s.NoActivate),
 	}
-	if hooks.OnConsole != nil {
+	if s.OnConsole != nil {
 		options.consoleScript = str.add(consoleScript)
 	}
 	if s.External {
@@ -67,9 +67,7 @@ func openWindow(hooks *windowHooks, show bool) error {
 
 	handle := C.ShellOpenWindow(&options)
 	if handle == 0 {
-		if options.hooks != 0 {
-			cgo.Handle(options.hooks).Delete()
-		}
+		cgo.Handle(options.hooks).Delete()
 		return errors.New("shell: could not open window")
 	}
 	if w := hooks.window; w != nil {

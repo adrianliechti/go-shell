@@ -104,7 +104,7 @@ func closeWebView(c *edge.Chromium) {
 
 // configureWebView holds one reference to the core until all of the window's
 // subscriptions have been removed. The caller tears them down on any error.
-func (sw *shellWindow) configureWebView(spec windowSpec, hooks *windowHooks) error {
+func (sw *shellWindow) configureWebView(spec windowSpec) error {
 	core, err := webViewCore(sw.view)
 	if err != nil {
 		return err
@@ -143,8 +143,8 @@ func (sw *shellWindow) configureWebView(spec windowSpec, hooks *windowHooks) err
 	}
 	sw.cleanup = append(sw.cleanup, stop)
 
-	if hooks != nil && (hooks.OnPageEvent != nil || hooks.OnConsole != nil) {
-		stop, err = subscribeLifecycle(core, hooks.OnPageEvent, hooks.OnConsole)
+	if spec.OnPageEvent != nil || spec.OnConsole != nil {
+		stop, err = subscribeLifecycle(core, spec.OnPageEvent, spec.OnConsole)
 		if err != nil {
 			return err
 		}

@@ -248,12 +248,12 @@ func TestOrdinaryWindowsCannotLoadOtherApps(t *testing.T) {
 }
 
 func TestExternalWindowRefusesWhatItCannotCombineWith(t *testing.T) {
-	if _, err := shell.CreateWindow(shell.WindowOptions{External: true, Path: "/settings"}); err == nil {
+	if _, err := shell.NewWindow(shell.WindowOptions{External: true, Path: "/settings"}); err == nil {
 		t.Error("External with Path was accepted")
 	}
 
-	if err := shell.OpenWindow(shell.WindowOptions{External: true}); err == nil {
-		t.Error("OpenWindow External was accepted: nothing could load the web app")
+	if w, err := shell.NewWindow(shell.WindowOptions{External: true, Renderer: new(shell.Renderer)}); w != nil || err == nil {
+		t.Error("External with Renderer was accepted")
 	}
 
 	w := create(t, shell.WindowOptions{External: true, Hidden: true})

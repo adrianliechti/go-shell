@@ -180,15 +180,6 @@ func shellDrainMain(stopping C.int) {
 	}
 }
 
-// windowHandle passes a window's hooks to AppKit: 0 for none.
-// shellWindowClosed deletes it.
-func windowHandle(hooks *windowHooks) C.uintptr_t {
-	if hooks.empty() {
-		return 0
-	}
-	return C.uintptr_t(cgo.NewHandle(hooks))
-}
-
 //export shellWindowClosed
 func shellWindowClosed(ctx C.uintptr_t) {
 	handle := cgo.Handle(ctx)

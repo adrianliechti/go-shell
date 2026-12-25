@@ -13,7 +13,7 @@ import (
 
 func create(t *testing.T, opts shell.WindowOptions) *shell.Window {
 	t.Helper()
-	w, err := shell.CreateWindow(opts)
+	w, err := shell.NewWindow(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +48,25 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 		t.Fatal("timed out waiting for a native event")
 		panic("unreachable")
 	}
+}
+
+func TestNewWindowRendererOwnership(t *testing.T) {
+	opts := shell.WindowOptions{Hidden: true, Renderer: new(shell.Renderer)}
+	invalid := opts
+	invalid.Params = map[string]string{"shell_token": "reserved"}
+	if w, err := shell.NewWindow(invalid); w != nil || err == nil {
+		t.Fatalf("reserved parameter returned window %v, error %v", w, err)
+	}
+
+	// A failed request releases its renderer. An open window keeps it until Close.
+	first := create(t, opts)
+	if w, err := shell.NewWindow(opts); w != nil || err == nil {
+		t.Fatalf("renderer in use returned window %v, error %v", w, err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	create(t, opts)
 }
 
 func TestConcurrentWindowClose(t *testing.T) {

@@ -186,6 +186,8 @@ func TestExternalMethodsOnAClosedWindow(t *testing.T) {
 func TestExternalOptionsAreValidated(t *testing.T) {
 	for name, opts := range map[string]WindowOptions{
 		"path":       {External: true, Path: "/settings"},
+		"params":     {External: true, Params: map[string]string{"a": "b"}},
+		"renderer":   {External: true, Renderer: new(Renderer)},
 		"microphone": {External: true, Microphone: true},
 		"loading":    {Loading: "x"},
 	} {
@@ -213,22 +215,5 @@ func TestExternalWindowsIgnoreTheAppsTitleBarOverlay(t *testing.T) {
 
 	if _, err := resolveSpec(app, WindowOptions{Fixed: true}); err == nil {
 		t.Fatal("a fixed ordinary window under an overlay app was accepted")
-	}
-}
-
-func TestOpenWindowRefusesExternal(t *testing.T) {
-	if !desktopSupported {
-		t.Skip("external windows require a desktop platform")
-	}
-
-	running.Store(true)
-	defer running.Store(false)
-
-	if err := OpenWindow(WindowOptions{External: true}); err == nil || !strings.Contains(err.Error(), "CreateWindow") {
-		t.Fatalf("OpenWindow External = %v, want an error naming CreateWindow", err)
-	}
-
-	if _, err := CreateWindow(WindowOptions{External: true, Params: map[string]string{"a": "b"}}); err == nil {
-		t.Fatal("External with Params was accepted")
 	}
 }

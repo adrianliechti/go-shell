@@ -1,24 +1,11 @@
 package shell
 
-import (
-	"errors"
-	"sync"
-)
+import "sync"
 
-// NewWindow opens another window of the running app. The window loads the
-// address the first one opened — Options.URL, or the Handler's root — with
-// params added to its query. Supplied keys replace existing values. The shell
-// reserves shell_token. NewWindow returns when the native window opens, or
-// returns an error if the app is shutting down. Like PickFolder, it must be
-// called while Run is active and never from the main goroutine.
-func NewWindow(params map[string]string) error {
-	return OpenWindow(WindowOptions{Params: params})
-}
-
-// WindowOptions configures an additional window opened with [OpenWindow] or [CreateWindow].
+// WindowOptions configures an additional window opened by [NewWindow].
 type WindowOptions struct {
-	// Params are added to the query of the app's address, as NewWindow
-	// adds them.
+	// Params supplies query parameters for the app's start address. Matching
+	// keys replace existing values. The shell reserves shell_token.
 	Params map[string]string
 
 	// Auxiliary keeps this window separate from the main windows of the
@@ -92,9 +79,8 @@ type WindowOptions struct {
 	// pill. A floating window is placed by the app, with Window.SetBounds, and
 	// does not take part in cascading, the saved placement, or ShowWindow.
 
-	// Hidden opens the window without showing it, so a launcher can be
-	// prepared in advance. Window.Show or ShowInactive shows it. It needs
-	// CreateWindow, which returns the handle.
+	// Hidden creates the window without showing it. Use [Window.Show] or
+	// [Window.ShowInactive] when it is ready.
 	Hidden bool
 
 	// Frameless removes the title bar and border: the page fills the window.
@@ -124,8 +110,7 @@ type WindowOptions struct {
 	// temporary store per window. Links to other web origins open in the
 	// default browser. The window starts on a loading page. Use Window.Navigate
 	// to load the web app or Window.ShowError to explain a startup failure.
-	// External requires CreateWindow and excludes Path, Params, Renderer
-	// and Microphone.
+	// External excludes Path, Params, Renderer and Microphone.
 	External bool
 
 	// Loading labels the loading page of an External window for screen readers.
@@ -137,66 +122,8 @@ type WindowOptions struct {
 	OnConsole   func(ConsoleMessage)
 }
 
-// OpenWindow opens another window of the running app, like NewWindow, with
-// its own renderer and close callback. The renderer is attached before the
-// page loads, so the page's requests can create surfaces. OpenWindow must be
-// called while Run is active and never from the main goroutine.
-func OpenWindow(opts WindowOptions) error {
-	return openWindowWithOptions(opts, nil)
-}
-
-func openWindowWithOptions(opts WindowOptions, handle *Window) error {
-	if !running.Load() {
-		return errWindowNotRunning
-	}
-
-	if err := opts.validate(); err != nil {
-		return err
-	}
-
-	if !desktopSupported {
-		return errors.ErrUnsupported
-	}
-
-	if opts.Hidden && handle == nil {
-		return errors.New("shell: Hidden needs CreateWindow: OpenWindow returns no handle to show the window with")
-	}
-
-	if opts.External {
-		if handle == nil {
-			return errors.New("shell: External needs CreateWindow: OpenWindow returns no handle to load the web app with")
-		}
-
-		if len(opts.Params) != 0 || opts.Renderer != nil {
-			return errors.New("shell: External cannot be combined with Params or Renderer, which belong to the app's own pages")
-		}
-
-		handle.external = true
-	}
-
-	w := &windowHooks{WindowOptions: opts, window: handle}
-	if w.Renderer != nil {
-		if err := w.Renderer.claim(); err != nil {
-			return err
-		}
-	}
-
-	// Either the window opened, and its hooks run when it closes, or it did
-	// not, and the renderer is free again.
-	if err := requestWindow(w, false); err != nil {
-		if w.Renderer != nil {
-			w.Renderer.detach()
-		}
-
-		return err
-	}
-
-	return nil
-}
-
-// windowHooks carries the options to the UI thread and owns the per-window
-// state for callbacks. Native code retains it only when it needs a callback
-// or the app requested a handle.
+// windowHooks holds the options and callback state for one native window.
+// Only NewWindow supplies a handle.
 type windowHooks struct {
 	WindowOptions
 	window  *Window
@@ -224,12 +151,6 @@ func (w *windowHooks) focusChanged(focused bool) {
 	w.events.post(func() { w.OnFocusChange(focused) })
 }
 
-func (w *windowHooks) empty() bool {
-	return w == nil || (w.Renderer == nil && w.OnClose == nil && w.OnOpenURLs == nil &&
-		w.OnFocusChange == nil && w.OnPageEvent == nil && w.OnConsole == nil &&
-		w.window == nil && !w.HideOnClose)
-}
-
 // closed releases the window's renderer and runs its callback, once, when
 // the window that opened with them closes.
 func (w *windowHooks) closed() {
@@ -242,9 +163,7 @@ func (w *windowHooks) closed() {
 			w.window.markClosed()
 		}
 
-		if w.Renderer != nil {
-			w.Renderer.detach()
-		}
+		w.Renderer.detach()
 
 		if w.OnClose != nil {
 			go w.OnClose()

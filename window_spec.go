@@ -24,12 +24,8 @@ func (s WindowOptions) floating() bool {
 
 func (s WindowOptions) validate() error {
 	if s.External {
-		if s.Path != "" {
-			return errors.New("shell: External cannot be combined with Path: an external window shows another web app")
-		}
-
-		if s.Microphone {
-			return errors.New("shell: External cannot be combined with Microphone: an external web app gets no permissions")
+		if s.Path != "" || len(s.Params) != 0 || s.Renderer != nil || s.Microphone {
+			return errors.New("shell: External cannot be combined with Path, Params, Renderer or Microphone")
 		}
 	} else if s.Loading != "" {
 		return errors.New("shell: Loading needs External")

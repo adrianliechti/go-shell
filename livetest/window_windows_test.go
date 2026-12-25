@@ -85,7 +85,7 @@ func send(hwnd uintptr, msg, wparam uintptr) {
 	procSendMessage.Call(hwnd, msg, wparam, 0)
 }
 
-func TestCreateWindowReturnsAWorkingHandle(t *testing.T) {
+func TestNewWindowReturnsAWorkingHandle(t *testing.T) {
 	w := create(t, shell.WindowOptions{})
 
 	hwnd := w.Handle()

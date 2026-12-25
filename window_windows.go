@@ -94,7 +94,7 @@ type shellWindow struct {
 
 // newWebView creates a web view window, cloaked until its page has painted,
 // with the shell's window procedure, page bridge and policies installed.
-func (a *winApp) newWebView(spec windowSpec, hooks *windowHooks) (*shellWindow, error) {
+func (a *winApp) newWebView(spec windowSpec) (*shellWindow, error) {
 	// Go dimensions are logical pixels. Win32 needs signed screen pixels.
 	largest := max(spec.Width, spec.Height, spec.MinWidth, spec.MinHeight, spec.MaxWidth, spec.MaxHeight)
 	if largest > math.MaxInt32 || scaleForDPI(largest) > math.MaxInt32 {
@@ -179,7 +179,7 @@ func (a *winApp) newWebView(spec windowSpec, hooks *windowHooks) (*shellWindow, 
 	}
 	sw.takeDispatched = takeDispatched
 
-	if err := sw.configureWebView(spec, hooks); err != nil {
+	if err := sw.configureWebView(spec); err != nil {
 		return fail(fmt.Errorf("shell: configure Windows web view: %w", err))
 	}
 	return sw, nil
@@ -206,7 +206,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	front := a.referenceWindow()
 	foreground, _, _ := procGetForegroundWindow.Call()
 
-	sw, err := a.newWebView(spec, hooks)
+	sw, err := a.newWebView(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		sw.cleanup = append(sw.cleanup, f.destroy)
 	}
 
-	sw.auxiliary = hooks.Auxiliary
+	sw.auxiliary = spec.Auxiliary
 	sw.keepInWorkArea = spec.KeepInWorkArea
 	sw.workAreaInsets = spec.WorkAreaInsets
 
@@ -283,19 +283,17 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 			return nil, err
 		}
 	}
-	if !hooks.empty() {
-		if hooks.Renderer != nil {
-			hooks.Renderer.attach(newDCDevice(hwnd))
-		}
-		if hooks.window != nil {
-			hooks.window.attach(hwnd, winControl{hooks.window})
-		}
-		sw.hooks = hooks
-		if hooks.OnFocusChange != nil {
-			// The initial WM_ACTIVATE may have preceded subclassing.
-			active, _, _ := procGetForegroundWindow.Call()
-			hooks.focusChanged(active == hwnd)
-		}
+	if hooks.Renderer != nil {
+		hooks.Renderer.attach(newDCDevice(hwnd))
+	}
+	if hooks.window != nil {
+		hooks.window.attach(hwnd, winControl{hooks.window})
+	}
+	sw.hooks = hooks
+	if hooks.OnFocusChange != nil {
+		// The initial WM_ACTIVATE may have preceded subclassing.
+		active, _, _ := procGetForegroundWindow.Call()
+		hooks.focusChanged(active == hwnd)
 	}
 
 	a.windows = append(a.windows, sw)

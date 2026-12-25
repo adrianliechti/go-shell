@@ -162,7 +162,7 @@ func TestWindowOverridesOnlyItsOwnPageHandlers(t *testing.T) {
 	} {
 		w := &windowHooks{WindowOptions: tc.window}
 		w.preparePageHandlers(app)
-		if w.empty() || w.OnPageEvent == nil || w.OnConsole == nil {
+		if w.OnPageEvent == nil || w.OnConsole == nil {
 			t.Fatal("missing page handlers")
 		}
 		w.OnPageEvent(PageEvent{Kind: PageLoaded, URL: "https://example.org/"})

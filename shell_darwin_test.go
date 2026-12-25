@@ -37,7 +37,7 @@ func TestShutdownRejectsPendingAndNewWindows(t *testing.T) {
 	}
 }
 
-func TestOpenWindowReleasesTheRendererOfAWindowThatDidNotOpen(t *testing.T) {
+func TestNewWindowReleasesRendererOnShutdown(t *testing.T) {
 	running.Store(true)
 	mainQueue.Lock()
 	mainQueue.open = true
@@ -50,7 +50,11 @@ func TestOpenWindowReleasesTheRendererOfAWindowThatDidNotOpen(t *testing.T) {
 	var r Renderer
 	done := make(chan error, 1)
 	go func() {
-		done <- OpenWindow(WindowOptions{Renderer: &r, OnClose: func() { t.Error("OnClose ran for a window that did not open") }})
+		w, err := NewWindow(WindowOptions{Renderer: &r, OnClose: func() { t.Error("OnClose ran for a window that did not open") }})
+		if w != nil {
+			t.Error("shutdown returned a window that did not open")
+		}
+		done <- err
 	}()
 	for {
 		mainQueue.Lock()
@@ -61,14 +65,14 @@ func TestOpenWindowReleasesTheRendererOfAWindowThatDidNotOpen(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if err := OpenWindow(WindowOptions{Renderer: &r}); err != errRendererInUse {
+	if w, err := NewWindow(WindowOptions{Renderer: &r}); w != nil || err != errRendererInUse {
 		t.Fatalf("a second window took the opening window's renderer: %v", err)
 	}
 
 	// No AppKit event loop is running: shutdown takes the request.
 	shellDrainMain(1)
 	if err := <-done; err != errWindowNotRunning {
-		t.Fatalf("OpenWindow returned %v, want %v", err, errWindowNotRunning)
+		t.Fatalf("NewWindow returned %v, want %v", err, errWindowNotRunning)
 	}
 	if err := r.claim(); err != nil {
 		t.Fatalf("renderer still taken: %v", err)

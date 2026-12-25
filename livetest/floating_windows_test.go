@@ -119,12 +119,6 @@ func TestHiddenWindowLoadsItsPageButStaysOffScreenUntilShown(t *testing.T) {
 	}
 }
 
-func TestOpenWindowRefusesHiddenBecauseNothingCouldShowTheWindow(t *testing.T) {
-	if err := shell.OpenWindow(shell.WindowOptions{Hidden: true}); err == nil {
-		t.Fatal("OpenWindow with Hidden succeeded")
-	}
-}
-
 func TestNoActivateWindowsLeaveTheForegroundAlone(t *testing.T) {
 	anchor := create(t, shell.WindowOptions{})
 	procSetForegroundWindow.Call(anchor.Handle())

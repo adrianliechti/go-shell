@@ -64,12 +64,3 @@ func TestFramelessCannotBeAnOverlayWindow(t *testing.T) {
 		t.Fatalf("resolveSpec = %v, want an error naming Frameless", err)
 	}
 }
-
-func TestHiddenNeedsAHandle(t *testing.T) {
-	running.Store(true)
-	defer running.Store(false)
-
-	if err := OpenWindow(WindowOptions{Hidden: true}); err == nil || strings.Contains(err.Error(), "not running") {
-		t.Fatalf("OpenWindow(Hidden) = %v, want an error that the window could never be shown", err)
-	}
-}

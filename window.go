@@ -12,7 +12,7 @@ import (
 // ErrWindowClosed is returned by Window methods once the window is destroyed.
 var ErrWindowClosed = errors.New("shell: window is closed")
 
-// Window is an open window of the running app, returned by CreateWindow.
+// Window is an open window of the running app, returned by [NewWindow].
 //
 // Its methods wait for the native event loop, so like NewWindow they must be
 // called while Run is active and never from the main goroutine. The callbacks
@@ -69,19 +69,33 @@ type Insets struct {
 	Top, Right, Bottom, Left int
 }
 
-// CreateWindow opens another window of the running app, like OpenWindow, and
-// returns a handle to it. It returns when the native window opens.
-func CreateWindow(opts WindowOptions) (*Window, error) {
+// NewWindow opens an additional window and returns its handle. The zero
+// [WindowOptions] opens the app's start page with the defaults from [Run].
+// If provided, the renderer is attached before the page loads. Use
+// OnPageEvent to learn when loading finishes.
+//
+// Call NewWindow from a handler or worker goroutine while Run is active.
+// It waits for the native window to open. On failure it returns a nil
+// window and an error.
+func NewWindow(opts WindowOptions) (*Window, error) {
 	if !desktopSupported {
 		return nil, errors.ErrUnsupported
 	}
-
-	w := new(Window)
-
-	if err := openWindowWithOptions(opts, w); err != nil {
+	if !running.Load() {
+		return nil, errWindowNotRunning
+	}
+	if err := opts.validate(); err != nil {
+		return nil, err
+	}
+	if err := opts.Renderer.claim(); err != nil {
 		return nil, err
 	}
 
+	w := &Window{external: opts.External}
+	if err := requestWindow(&windowHooks{WindowOptions: opts, window: w}, false); err != nil {
+		opts.Renderer.detach()
+		return nil, err
+	}
 	return w, nil
 }
 

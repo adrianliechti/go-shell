@@ -125,54 +125,21 @@ func TestMethodsOnAClosedWindow(t *testing.T) {
 	}
 }
 
-func TestHooksWithOnlyTheNewOptionsAreNotEmpty(t *testing.T) {
-	for name, hooks := range map[string]*windowHooks{
-		"window":      {window: new(Window)},
-		"hideOnClose": {WindowOptions: WindowOptions{HideOnClose: true}},
-		"onFocus":     {WindowOptions: WindowOptions{OnFocusChange: func(bool) {}}},
-	} {
-		if hooks.empty() {
-			t.Errorf("%s: hooks reported as empty, so the platform would drop them", name)
+func TestNewWindowBeforeRun(t *testing.T) {
+	want := errWindowNotRunning
+	if !desktopSupported {
+		want = errors.ErrUnsupported
+	}
+	var r Renderer
+	for _, opts := range []WindowOptions{{}, {Renderer: &r}, {Hidden: true, External: true}} {
+		if w, err := NewWindow(opts); w != nil || !errors.Is(err, want) {
+			t.Fatalf("NewWindow before Run = %v, %v, want nil, %v", w, err, want)
 		}
 	}
-
-	if !(&windowHooks{WindowOptions: WindowOptions{Auxiliary: true}}).empty() {
-		t.Error("an auxiliary-only window needs no hooks")
+	if err := r.claim(); err != nil {
+		t.Fatalf("NewWindow kept the renderer of a window that did not open: %v", err)
 	}
-}
-
-func TestCreateWindowNeedsTheShellRunning(t *testing.T) {
-	_, err := CreateWindow(WindowOptions{})
-
-	if desktopSupported {
-		if !errors.Is(err, errWindowNotRunning) {
-			t.Fatalf("CreateWindow = %v, want %v", err, errWindowNotRunning)
-		}
-
-		return
-	}
-
-	if !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("CreateWindow = %v, want %v", err, errors.ErrUnsupported)
-	}
-}
-
-func TestOpenWindowRefusesOptionsThisPlatformCannotHonour(t *testing.T) {
-	if desktopSupported {
-		t.Skip("supported here")
-	}
-
-	running.Store(true)
-	defer running.Store(false)
-
-	for name, opts := range map[string]WindowOptions{
-		"HideOnClose":   {HideOnClose: true},
-		"OnFocusChange": {OnFocusChange: func(bool) {}},
-	} {
-		if err := OpenWindow(opts); !errors.Is(err, errors.ErrUnsupported) {
-			t.Errorf("%s: OpenWindow = %v, want %v", name, err, errors.ErrUnsupported)
-		}
-	}
+	r.detach()
 }
 
 func TestWindowWithoutNativeHandle(t *testing.T) {

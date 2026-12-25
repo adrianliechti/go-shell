@@ -142,25 +142,20 @@ and restore are separate operations.
 
 ### Desktop API
 
-The same Go API works on macOS and Windows 11. Existing function signatures
-are unchanged. When upgrading, use named fields in `WindowOptions` and
-`TrayOptions` literals because both structs gained fields.
+The same Go API works on macOS and Windows 11. `Run` opens the initial window
+by default. Use `NewWindow` to open another one, or `ShowWindow(params)` to
+bring a main window forward and open one only if needed.
 
 #### Additional windows
 
-Call these functions from a handler or worker goroutine while `Run` is active.
-They return as soon as the native window opens. Use `OnPageEvent` to learn
-when the page finishes loading.
-
-| To open another window | Call | Result |
-| --- | --- | --- |
-| Start page with different query parameters | `NewWindow(params)` | `error` |
-| A specific page, size, renderer or callback | `OpenWindow(opts)` | `error` |
-| A window you can control later | `CreateWindow(opts)` | `*Window, error` |
+Call `shell.NewWindow(shell.WindowOptions{})` from a handler or worker
+goroutine while `Run` is active to open the start page with the app defaults.
+It returns a `*shell.Window` as soon as the native window opens. Use
+`OnPageEvent` to learn when the page finishes loading.
 
 ```go
 func openSettings() (*shell.Window, error) {
-	return shell.CreateWindow(shell.WindowOptions{
+	return shell.NewWindow(shell.WindowOptions{
 		Title: "Settings", Path: "/settings",
 		Params: map[string]string{"tab": "audio"},
 		Width:  560, Height: 400, MinWidth: 420,
@@ -185,6 +180,17 @@ permission to the app's defaults.
 - Set minimum or maximum dimensions independently, or use `Fixed` to
   disable resizing. `NoSavedPlacement` skips restoring and saving a frame.
   `Fixed` and `Frameless` each conflict with the app's title bar overlay.
+
+#### Upgrading window calls
+
+`NewWindow` now takes `WindowOptions` and returns a handle and an error.
+Discard the handle with `_` if you only need the error. Use named fields
+in `WindowOptions` and `TrayOptions` literals because both gained fields.
+
+| Previous call | Replacement |
+| --- | --- |
+| `err := shell.NewWindow(params)` | `_, err := shell.NewWindow(shell.WindowOptions{Params: params})` |
+| `err := shell.OpenWindow(opts)` | `_, err := shell.NewWindow(opts)` |
 
 #### Placement and floating windows
 
@@ -225,7 +231,7 @@ Programmatic placement stays unrestricted.
 
 Any of `Hidden`, `Frameless`, `Transparent`, `AlwaysOnTop`, `SkipTaskbar` or
 `NoActivate` makes a window floating. It skips cascading, saved placement
-and `ShowWindow`. Use `CreateWindow` with `Hidden` to position it before
+and `ShowWindow`. Set `Hidden` to position the window before calling
 `Show` or `ShowInactive`. `NoActivate` keeps keyboard focus with the current
 app. `Transparent` requires `Frameless` and a transparent page background.
 
@@ -250,7 +256,7 @@ screen and receives no shell commands, app session cookie or microphone grant.
 
 ```go
 func openTool(address string) (*shell.Window, error) {
-	w, err := shell.CreateWindow(shell.WindowOptions{
+	w, err := shell.NewWindow(shell.WindowOptions{
 		External: true, Loading: "Starting tool", Title: "Tool",
 		OnPageEvent: func(e shell.PageEvent) {
 			log.Printf("%s %s %s", e.Kind, e.URL, e.Detail)
@@ -269,9 +275,9 @@ func openTool(address string) (*shell.Window, error) {
 
 `Navigate` accepts URLs without credentials and selects the allowed origin.
 Links to other web origins open in the default browser. `ShowLoading` and
-`ShowError` display local status pages. `External` requires `CreateWindow` and
-excludes `Path`, `Params`, `Renderer` and `Microphone`. Windows uses a separate
-profile shared by external windows. WebKit uses a temporary store per window.
+`ShowError` display local status pages. `External` excludes `Path`, `Params`,
+`Renderer` and `Microphone`. Windows uses a separate profile shared by external
+windows. WebKit uses a temporary store per window.
 
 `Options.OnPageEvent` reports `PageLoaded`, `PageLoadFailed`, `PageCrashed`
 and `PageUnresponsive` for web pages. WebKit checks responsiveness on visible
@@ -517,7 +523,7 @@ These callbacks and tray actions run on worker goroutines. They can call
 
 For a chart, video player, editor or other pixel content, pass a zero-value
 `Renderer` to `Run` and create a surface once the initial window has opened.
-Further windows get their own with `OpenWindow`.
+Pass a separate renderer to `NewWindow` for each additional window.
 The web view handles layout and input. Native layers display above it and
 pass pointer events through to the HTML underneath. macOS uses Core Animation
 and IOSurface. Windows uses DirectComposition and Direct3D 11. Videos
@@ -565,11 +571,10 @@ func showChart(r *shell.Renderer, img *image.RGBA, clip image.Rectangle) (*shell
   when the source size changes. Later updates can be subimages, including
   padded rows. Their rectangles select the pixels to replace. Go buffers
   can be reused when `Present` returns.
-- A renderer belongs to one window at a time: the initial window, or the one
-  `OpenWindow` opened with it. Its methods are safe to call from a handler or
-  worker goroutine. If native setup fails, `NewSurface` returns an error and
-  the web app continues running. A backend error from `Present` closes that
-  surface. Closing the window releases all surfaces.
+- A renderer belongs to one window at a time. Its methods are safe to call
+  from a handler or worker goroutine. If native setup fails, `NewSurface`
+  returns an error and the web app continues running. A backend error from
+  `Present` closes that surface. Closing the window releases all surfaces.
 
 ### Video
 

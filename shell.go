@@ -7,9 +7,9 @@
 //	shell.Run(shell.Options{Title: "App", Handler: mux})
 //	shell.Run(shell.Options{Title: "App", URL: "http://127.0.0.1:8080"})
 //
-// While Run is active, use [NewWindow] or [OpenWindow] from a worker to
-// open another page. [CreateWindow] also returns a [Window] for later
-// control. [TrayOptions] keeps the app running between windows.
+// Use [NewWindow] from a worker goroutine to open another window or
+// [ShowWindow] to bring an existing main window forward. [TrayOptions]
+// keeps the app running between windows.
 package shell
 
 import (
@@ -44,7 +44,7 @@ type Options struct {
 
 	// Renderer enables native RGBA surfaces above the initial web view.
 	// Leave nil for a web-only window. Further windows get their own with
-	// OpenWindow.
+	// NewWindow.
 	Renderer *Renderer
 
 	// OnOpenURLs receives HTTP, HTTPS and local HTML file URLs opened by
@@ -52,7 +52,7 @@ type Options struct {
 	// shell raises a non-auxiliary window and uses its OnOpenURLs callback
 	// if set, otherwise this one. It also calls this one if no main window
 	// is left. Calls are on the main thread, in order. Queue the URLs and
-	// return promptly. Start a goroutine to call OpenWindow or a dialog.
+	// return promptly. Start a goroutine to call NewWindow or a dialog.
 	OnOpenURLs func(urls []string)
 
 	// OnClose runs on its own goroutine when the initial window closes,
@@ -240,15 +240,11 @@ func Run(opts Options) error {
 		return errors.New("shell: Renderer requires the initial window, which Hidden omits")
 	}
 
-	if opts.Renderer != nil {
-		if err := opts.Renderer.claim(); err != nil {
-			return err
-		}
-
-		// The initial window releases it when it closes; this covers a window
-		// that never opened.
-		defer opts.Renderer.detach()
+	if err := opts.Renderer.claim(); err != nil {
+		return err
 	}
+	// Cover errors before the initial window can take ownership.
+	defer opts.Renderer.detach()
 
 	var serveErr chan error
 
