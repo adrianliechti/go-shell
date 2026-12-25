@@ -44,6 +44,28 @@ static bool checkPanel(uintptr_t handle) {
     return ok;
 }
 
+static bool checkFixedWindow(uintptr_t handle) {
+    __block bool ok = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        ok = [window.title isEqualToString:@"Fixed title"] &&
+             !(window.styleMask & NSWindowStyleMaskResizable) &&
+             NSEqualSizes(window.minSize, NSMakeSize(300, 200)) &&
+             NSEqualSizes(window.maxSize, NSMakeSize(600, 450));
+    });
+    return ok;
+}
+
+static bool zoomWindow(uintptr_t handle) {
+    __block bool zoomed;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        [window zoom:nil];
+        zoomed = window.zoomed;
+    });
+    return zoomed;
+}
+
 static void focusNotifications(uintptr_t handle) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSWindow *window = (__bridge NSWindow *)(void *)handle;
@@ -109,3 +131,7 @@ func focusNotifications(handle uintptr) { C.focusNotifications(C.uintptr_t(handl
 func badgeOwnedBy(handle uintptr) bool { return bool(C.badgeOwnedBy(C.uintptr_t(handle))) }
 
 func closeInitialWindow() { C.closeInitialWindow() }
+
+func checkFixedWindow(handle uintptr) bool { return bool(C.checkFixedWindow(C.uintptr_t(handle))) }
+
+func zoomWindow(handle uintptr) bool { return bool(C.zoomWindow(C.uintptr_t(handle))) }

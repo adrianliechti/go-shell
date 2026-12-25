@@ -451,3 +451,43 @@ func TestDockBadge(t *testing.T) {
 		t.Fatalf("badge outlived its owner: %v", err)
 	}
 }
+
+func TestFixedTitleAndLimitsAfterPageLoad(t *testing.T) {
+	events := make(chan shell.PageEvent, 4)
+	w := create(t, shell.WindowOptions{
+		Title: "Fixed title", Hidden: true, Fixed: true,
+		Width: 400, Height: 300, MinWidth: 300, MinHeight: 200, MaxWidth: 600, MaxHeight: 450,
+		OnPageEvent: func(e shell.PageEvent) { events <- e },
+	})
+	if e := receive(t, events); e.Kind != shell.PageLoaded {
+		t.Fatalf("expected a loaded page, got %+v", e)
+	}
+	if !checkFixedWindow(w.Handle()) {
+		t.Fatal("native window lost its explicit title, fixed style or size limits")
+	}
+}
+
+func TestBoundsWhileZoomed(t *testing.T) {
+	w := create(t, shell.WindowOptions{NoSavedPlacement: true, Width: 360, Height: 240})
+	before, err := w.Bounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zoomWindow(w.Handle()) {
+		t.Fatal("AppKit did not zoom a resizable window")
+	}
+	if got, err := w.Bounds(); err != nil || got != before {
+		t.Fatalf("zoomed Bounds = %+v, %v, want %+v", got, err, before)
+	}
+	after := before
+	after.Width += 20
+	if err := w.SetBounds(after); err != nil {
+		t.Fatal(err)
+	}
+	if zoomWindow(w.Handle()) {
+		t.Fatal("unzoom failed")
+	}
+	if got, err := w.Bounds(); err != nil || got != after {
+		t.Fatalf("restored bounds = %+v, %v, want %+v", got, err, after)
+	}
+}
