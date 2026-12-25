@@ -130,12 +130,10 @@ func SetTrayMenu(items []MenuItem) error {
 	return setTrayMenu(append([]MenuItem(nil), items...))
 }
 
-// ShowWindow brings a non-auxiliary window to the front, or opens one at
-// the start address with params added to its query when none is open. It
-// closes the tray popover. Params only apply to a window it opens; to change what an
-// open window shows, tell its page over the app's own connection. Like
-// NewWindow it must be called while Run is active and never from the main
-// goroutine.
+// ShowWindow raises a main window, skipping auxiliary and floating windows.
+// If none is open it creates one at the start address with params added to
+// its query. Existing pages keep their address. It closes the tray popover.
+// Call it from a worker goroutine while Run is active.
 func ShowWindow(params map[string]string) error {
 	if !running.Load() {
 		return errWindowNotRunning

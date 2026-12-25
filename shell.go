@@ -1,20 +1,15 @@
-// Package shell opens a native desktop window hosting the platform web view
-// (WKWebView on macOS, WebView2 on Windows 11) — a minimal shell for local
-// web apps.
-//
-// It is intentionally small: a window — more of them with NewWindow or
-// OpenWindow — with narrowly scoped events for native shell commands, window
-// dragging and context menus (ShowContextMenu). The
-// hosted app otherwise talks to its backend over HTTP and WebSocket. Links
+// Package shell hosts Go web apps in WKWebView on macOS and WebView2 on
+// Windows 11. A page talks to its backend over HTTP and WebSocket. Links
 // leaving the app's origin open in the default browser.
 //
-// Serve an http.Handler in a window:
+// Call [Run] on the main goroutine with a handler or an existing URL.
 //
 //	shell.Run(shell.Options{Title: "App", Handler: mux})
-//
-// or point the window at an already-running URL:
-//
 //	shell.Run(shell.Options{Title: "App", URL: "http://127.0.0.1:8080"})
+//
+// While Run is active, use [NewWindow] or [OpenWindow] from a worker to
+// open another page. [CreateWindow] also returns a [Window] for later
+// control. [TrayOptions] keeps the app running between windows.
 package shell
 
 import (
@@ -111,8 +106,8 @@ type Options struct {
 	// with the mouse wheel.
 	ZoomCommands bool
 
-	// Tray adds an icon to the macOS menu bar or the Windows notification
-	// area that opens a popover with one of the app's pages. With a tray the
+	// Tray adds an icon to the macOS menu bar or Windows notification area.
+	// It opens a popover or calls Tray.OnClick. With a tray the
 	// app keeps running after its last window closes, until the user quits it
 	// or the app calls Quit.
 	Tray *TrayOptions
@@ -159,7 +154,8 @@ type Options struct {
 	// AppUserModelID names the app for the taskbar: the buttons of its windows
 	// group under it, and a pinned shortcut, notifications and jump lists find
 	// it. Use the ID of the app's Start menu shortcut, in the form
-	// "Company.Product": at most 128 characters, no spaces. Windows only.
+	// "Company.Product" with at most 128 characters and no spaces. macOS
+	// validates this option but uses the bundle identifier for app identity.
 	AppUserModelID string
 
 	shutdown func()
@@ -448,14 +444,14 @@ type WindowOptions struct {
 	// without activating, like ShowInactive.
 	NoActivate bool
 
-	// External makes the window a plain browser for another web app, such as a
-	// tool that runs on its own local port, rather than a page of this app. It
-	// has none of the app's bridge, title bar overlay or permissions; its web
-	// profile is separate, so the app's session cookie never reaches the other
-	// app; links to other origins open in the default browser. It starts on a
-	// loading page; Window.Navigate loads the web app, or Window.ShowError says
-	// why it cannot. It needs CreateWindow, and cannot be combined with Path,
-	// Params, Renderer or Microphone.
+	// External displays a separate web app with its own origin. It receives
+	// no app bridge, title bar overlay, session cookie or microphone grant.
+	// Windows keeps a separate profile for external windows. WebKit uses a
+	// temporary store per window. Links to other web origins open in the
+	// default browser. The window starts on a loading page. Use Window.Navigate
+	// to load the web app or Window.ShowError to explain a startup failure.
+	// External requires CreateWindow and excludes Path, Params, Renderer
+	// and Microphone.
 	External bool
 
 	// Loading labels the loading page of an External window for screen readers.

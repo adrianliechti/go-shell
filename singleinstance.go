@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// ErrAlreadyRunning is what Run returns in a copy of the app that was turned
-// away because another one holds Options.SingleInstance. The first copy has
-// been handed this one's arguments by then, so the usual response is to exit
-// quietly:
+// ErrAlreadyRunning indicates that another process holds
+// [Options.SingleInstance]. Run returns this value directly when the first
+// process acknowledges receipt of the arguments. A wrapped error matching
+// errors.Is(err, ErrAlreadyRunning) reports a delivery failure.
 //
-//	if err := shell.Run(opts); errors.Is(err, shell.ErrAlreadyRunning) {
-//		return
+//	if err := shell.Run(opts); err != nil && err != shell.ErrAlreadyRunning {
+//		log.Print(err)
 //	}
 var ErrAlreadyRunning = errors.New("shell: another instance of the app is already running")
 
