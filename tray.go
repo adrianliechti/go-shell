@@ -36,7 +36,7 @@ type TrayOptions struct {
 
 	// OnClick replaces the popover: a click on the icon calls it, on a goroutine
 	// of its own, and no popover or page is created. The app decides what the
-	// click does, usually ShowWindow. Windows only.
+	// click does, usually ShowWindow.
 	OnClick func()
 
 	// Menu is a native menu that a right click on the icon opens, with
@@ -44,7 +44,6 @@ type TrayOptions struct {
 	// own, in order. Only Title, Command, Disabled and Separator count; every
 	// other item needs a Title and a Command. Without a Menu a right click does
 	// what a left click does. SetTrayMenu replaces it while the app runs.
-	// Windows only.
 	Menu          []MenuItem
 	OnMenuCommand func(command string)
 }
@@ -70,8 +69,8 @@ func (t *TrayOptions) validate() error {
 		return err
 	}
 
-	if len(t.Menu) > 0 && t.OnMenuCommand == nil {
-		return errors.New("shell: Tray.Menu needs Tray.OnMenuCommand to receive the chosen command")
+	if err := t.checkMenuReceiver(t.Menu); err != nil {
+		return err
 	}
 
 	if t.Width <= 0 {
@@ -82,6 +81,16 @@ func (t *TrayOptions) validate() error {
 		t.Height = 480
 	}
 
+	return nil
+}
+
+func (t *TrayOptions) checkMenuReceiver(items []MenuItem) error {
+	if t == nil {
+		return errors.New("shell: the app has no tray icon")
+	}
+	if len(items) > 0 && t.OnMenuCommand == nil {
+		return errors.New("shell: Tray.Menu needs Tray.OnMenuCommand to receive the chosen command")
+	}
 	return nil
 }
 

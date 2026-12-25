@@ -5,7 +5,7 @@ package livetest
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Cocoa
-#import <Cocoa/Cocoa.h>
+#import "../shell_app_darwin.h"
 
 // Drive AppKit inside this test process. No system-wide events are posted.
 static void postNotifications(void) {
@@ -37,6 +37,25 @@ static bool checkPanel(uintptr_t handle) {
     });
     return ok;
 }
+static int trayAction(bool click) {
+    __block int count;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        ShellApp *app = ShellCurrentApp();
+        NSMenu *menu = app.trayMenu;
+        count = (int)menu.numberOfItems;
+        if (click) {
+            if (app.trayPanel || app.trayView) {
+                count = -1;
+                return;
+            }
+            NSStatusBarButton *button = app.statusItem.button;
+            [NSApp sendAction:button.action to:button.target from:button];
+        } else if (count) {
+            [menu performActionForItemAtIndex:0];
+        }
+    });
+    return count;
+}
 */
 import "C"
 
@@ -45,3 +64,5 @@ func postNotifications() { C.postNotifications() }
 func userClose(handle uintptr) { C.userClose(C.uintptr_t(handle)) }
 
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
+
+func trayAction(click bool) int { return int(C.trayAction(C.bool(click))) }

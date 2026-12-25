@@ -21,6 +21,7 @@ import (
 )
 
 var (
+	trayCommands   = make(chan string, 8)
 	systemEvents   = make(chan shell.SystemEvent, 64)
 	displayChanges = make(chan struct{}, 64)
 	requests       = make(chan string, 64)
@@ -43,6 +44,13 @@ func TestMain(m *testing.M) {
 	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 36, 36))); err != nil {
 		panic(err)
 	}
+	if os.Getenv("GO_SHELL_CLICK_TEST") == "1" {
+		if err := clickOnlyApp(icon.Bytes()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	code := make(chan int, 1)
 	go func() {
 		select {
@@ -57,7 +65,11 @@ func TestMain(m *testing.M) {
 
 	err := shell.Run(shell.Options{
 		Title: "go-shell live tests", Hidden: true,
-		Tray:        &shell.TrayOptions{Icon: icon.Bytes()},
+		Tray: &shell.TrayOptions{
+			Icon:          icon.Bytes(),
+			Menu:          []shell.MenuItem{{Title: "Initial", Command: "initial"}},
+			OnMenuCommand: func(command string) { trayCommands <- command },
+		},
 		OnPageEvent: appPages.page, OnConsole: appPages.console,
 		OnSystemEvent:     func(e shell.SystemEvent) { systemEvents <- e },
 		OnDisplaysChanged: func() { displayChanges <- struct{}{} },
@@ -301,4 +313,82 @@ func TestRegisterAndReleaseShortcut(t *testing.T) {
 		key.Unregister()
 		t.Fatal("macOS accepted an unmapped key")
 	}
+}
+
+func TestTrayCommands(t *testing.T) {
+	initial := []shell.MenuItem{{Title: "Initial", Command: "initial"}}
+	t.Cleanup(func() {
+		if err := shell.SetTrayMenu(initial); err != nil {
+			t.Error(err)
+		}
+	})
+	if trayAction(false) != 1 || receive(t, trayCommands) != "initial" {
+		t.Fatal("initial tray menu not installed")
+	}
+	if err := shell.SetTrayMenu([]shell.MenuItem{
+		{Title: "Updated", Command: "updated"}, {Separator: true}, {Title: "Unavailable", Command: "disabled", Disabled: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if trayAction(false) != 3 || receive(t, trayCommands) != "updated" {
+		t.Fatal("tray menu not updated")
+	}
+	if err := shell.SetTrayMenu(nil); err != nil || trayAction(false) != 0 {
+		t.Fatalf("failed to clear tray menu: %v", err)
+	}
+}
+
+func TestClickOnlyTray(t *testing.T) {
+	child := exec.CommandContext(t.Context(), os.Args[0])
+	child.Env = append(os.Environ(), "GO_SHELL_CLICK_TEST=1")
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("tray click: %v %s", err, out)
+	}
+}
+
+// Exercise an initial window with app-level page events and a click-only
+// status item in a separate process. AppKit owns the main thread.
+func clickOnlyApp(icon []byte) error {
+	result := make(chan error, 1)
+	clicked := make(chan struct{}, 1)
+	ready := make(chan struct{}, 1)
+	go func() {
+		defer shell.Quit()
+		select {
+		case <-ready:
+		case <-time.After(20 * time.Second):
+			result <- errors.New("initial page never ready")
+			return
+		}
+		if err := shell.SetTrayMenu([]shell.MenuItem{{Title: "One", Command: "one"}}); err == nil {
+			result <- errors.New("accepted menu without a callback")
+			return
+		}
+		if trayAction(true) != 0 {
+			result <- errors.New("click-only tray created a popover or menu")
+			return
+		}
+		select {
+		case <-clicked:
+			result <- nil
+		case <-time.After(5 * time.Second):
+			result <- errors.New("tray click never arrived")
+		}
+	}()
+	err := shell.Run(shell.Options{
+		Title: "go-shell click test", Width: 320, Height: 180,
+		Tray: &shell.TrayOptions{Icon: icon, OnClick: func() { clicked <- struct{}{} }},
+		OnPageEvent: func(e shell.PageEvent) {
+			if e.Kind == shell.PageLoaded {
+				ready <- struct{}{}
+			}
+		},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "<!doctype html><title>go-shell live tests</title>")
+		}),
+	})
+	if err != nil {
+		return err
+	}
+	return <-result
 }

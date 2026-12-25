@@ -43,6 +43,7 @@ void ShellScheduleMain(void);
 void ShellQuit(void);
 void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
+void ShellSetTrayMenu(const char *items);
 void ShellContextMenu(const char *items, uintptr_t ctx);
 
 uintptr_t ShellOpenWindow(const ShellWindowOptions *options);

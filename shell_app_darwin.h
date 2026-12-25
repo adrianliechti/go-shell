@@ -40,6 +40,8 @@ extern void shellFocusChanged(uintptr_t ctx, bool focused);
 // tray the app outlives its windows, and shows in the Dock only while one is
 // open.
 @property(strong) NSStatusItem *statusItem;
+@property(strong) NSMenu *trayMenu;
+@property BOOL trayClick;
 @property(strong) NSPanel *trayPanel;
 @property(strong) ShellWindow *trayView;
 @property(strong) id trayLocalMonitor;

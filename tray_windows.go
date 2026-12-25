@@ -342,8 +342,8 @@ func (a *winApp) showTrayMenu() {
 // setTrayMenu replaces the menu; see SetTrayMenu.
 func setTrayMenu(items []MenuItem) error {
 	return runOnMain(func() error {
-		if theApp == nil || theApp.opts.Tray == nil {
-			return errors.New("shell: the app has no tray icon")
+		if err := theApp.opts.Tray.checkMenuReceiver(items); err != nil {
+			return err
 		}
 
 		theApp.trayMenu = items

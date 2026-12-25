@@ -12,6 +12,7 @@ extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
 extern void shellDidFinishLaunching(void);
 extern void shellDisplaysChanged(void);
+extern void shellTrayEvent(const char *command);
 extern void shellDrainMain(int stopping);
 
 extern bool shellOpenAppWindow(bool initial);
@@ -718,6 +719,7 @@ static NSImage *TrayMask(CGFloat radius) {
     button.action = @selector(toggleTray:);
     // Like a menu, open on mouse down.
     [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
+    if (self.trayClick) return; // no popover or web view
 
     // A non-activating panel takes the keyboard without activating the app,
     // so the app the user came from keeps its focus once the panel closes.
@@ -822,8 +824,25 @@ static NSImage *TrayMask(CGFloat radius) {
     return NSMouseInRect(NSEvent.mouseLocation, item, NO);
 }
 
+- (void)trayCommand:(NSMenuItem *)item {
+    if (!self.shutdownStarted) shellTrayEvent([item.representedObject UTF8String]);
+}
+
 - (void)toggleTray:(id)sender {
-    if (self.trayPanel.visible) {
+    if (self.shutdownStarted) return;
+    NSEvent *event = NSApp.currentEvent;
+    BOOL context = event.type == NSEventTypeRightMouseDown ||
+                   (event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl));
+    if (context && self.trayMenu.numberOfItems) {
+        [self closeTray];
+        NSStatusBarButton *button = self.statusItem.button;
+        CGFloat y = button.flipped ? NSMaxY(button.bounds) : NSMinY(button.bounds);
+        button.highlighted = YES;
+        [self.trayMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, y) inView:button];
+        button.highlighted = NO;
+    } else if (self.trayClick) {
+        shellTrayEvent(NULL);
+    } else if (self.trayPanel.visible) {
         [self closeTray];
     } else {
         [self openTray];
@@ -1155,41 +1174,56 @@ void ShellScheduleMain(void) {
 }
 @end
 
+static NSMenu *PopupMenu(NSArray *definitions, id target, SEL action) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    for (id value in definitions) {
+        if (![value isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSDictionary *definition = value;
+        if ([definition[@"separator"] boolValue]) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+        NSString *title = definition[@"title"];
+        NSString *command = definition[@"command"];
+        if (![title isKindOfClass:[NSString class]] || ![command isKindOfClass:[NSString class]]) {
+            continue;
+        }
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+        item.target = target;
+        item.representedObject = command;
+        item.enabled = ![definition[@"disabled"] boolValue];
+        [menu addItem:item];
+    }
+
+    return menu;
+}
+
+static NSArray *MenuDefinitions(const char *json) {
+    NSData *data = [@(json) dataUsingEncoding:NSUTF8StringEncoding];
+    id items = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return [items isKindOfClass:NSArray.class] ? items : @[];
+}
+
+void ShellSetTrayMenu(const char *items) {
+    gApp.trayMenu = PopupMenu(MenuDefinitions(items), gApp, @selector(trayCommand:));
+}
+
 // ShellContextMenu pops up a menu at the mouse pointer, in the window
 // beneath it, as Electron's Menu.popup does, and reports the chosen item's
 // command (NULL when dismissed).
 void ShellContextMenu(const char *items, uintptr_t ctx) {
-    NSData *data = [[NSString stringWithUTF8String:items] dataUsingEncoding:NSUTF8StringEncoding];
+    NSArray *parsed = MenuDefinitions(items);
     dispatch_async(dispatch_get_main_queue(), ^{
-        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-        if (gApp.shutdownStarted || ![parsed isKindOfClass:[NSArray class]]) {
+        if (gApp.shutdownStarted || !parsed.count) {
             shellContextMenuDone(NULL, ctx);
             return;
         }
 
         ShellMenuChoice *choice = [ShellMenuChoice new];
-        NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
-        menu.autoenablesItems = NO;
-        for (id value in parsed) {
-            if (![value isKindOfClass:[NSDictionary class]]) {
-                continue;
-            }
-            NSDictionary *definition = value;
-            if ([definition[@"separator"] boolValue]) {
-                [menu addItem:[NSMenuItem separatorItem]];
-                continue;
-            }
-            NSString *title = definition[@"title"];
-            NSString *command = definition[@"command"];
-            if (![title isKindOfClass:[NSString class]] || ![command isKindOfClass:[NSString class]]) {
-                continue;
-            }
-            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-            item.target = choice;
-            item.representedObject = command;
-            item.enabled = ![definition[@"disabled"] boolValue];
-            [menu addItem:item];
-        }
+        NSMenu *menu = PopupMenu(parsed, choice, @selector(choose:));
 
         // Anchored to the web view under the pointer, the menu takes its
         // window's appearance; elsewhere it opens in screen coordinates.
@@ -1248,11 +1282,11 @@ bool ShellRun(const ShellAppOptions *o) {
 
         gApp = app;
         NSApp.delegate = app;
-        NSData *menu = [@(o->fileMenu) dataUsingEncoding:NSUTF8StringEncoding];
-        id items = [NSJSONSerialization JSONObjectWithData:menu options:0 error:nil];
-        BuildMenu(app, [items isKindOfClass:NSArray.class] ? items : @[]);
+        BuildMenu(app, MenuDefinitions(o->fileMenu));
 
         if (o->trayIconLength > 0) {
+            app.trayClick = o->trayClick;
+            ShellSetTrayMenu(o->trayMenu);
             [app installTrayWithURL:[NSURL URLWithString:@(o->trayURL)]
                                icon:[NSData dataWithBytes:o->trayIcon length:o->trayIconLength]
                             tooltip:@(o->trayTooltip)

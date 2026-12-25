@@ -36,6 +36,7 @@ type macApp struct {
 	hotkeys       macHotkeys
 	displayEvents callbacks
 	systemEvents  callbacks
+	trayEvents    callbacks
 }
 
 var darwinApp *macApp
@@ -281,5 +282,32 @@ func shellMessageDone(ok C.bool, ctx C.uintptr_t) {
 func shellDisplaysChanged() {
 	if fn := darwinApp.opts.OnDisplaysChanged; fn != nil {
 		darwinApp.displayEvents.post(fn)
+	}
+}
+
+func setTrayMenu(items []MenuItem) error {
+	data, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	return runOnMain(func() error {
+		if err := darwinApp.opts.Tray.checkMenuReceiver(items); err != nil {
+			return err
+		}
+		menu := C.CString(string(data))
+		defer C.free(unsafe.Pointer(menu))
+		C.ShellSetTrayMenu(menu)
+		return nil
+	})
+}
+
+//export shellTrayEvent
+func shellTrayEvent(value *C.char) {
+	tray := darwinApp.opts.Tray
+	if value == nil {
+		darwinApp.trayEvents.post(tray.OnClick)
+	} else if fn := tray.OnMenuCommand; fn != nil {
+		command := C.GoString(value)
+		darwinApp.trayEvents.post(func() { fn(command) })
 	}
 }
