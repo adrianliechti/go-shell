@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"unsafe"
 
-	webview2 "github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
 )
 
@@ -32,25 +31,6 @@ var (
 	iidProcessFailed       = comGUID{0x79e0aea4, 0x990b, 0x42d9, [8]byte{0xaa, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1}}
 	iidDevToolsEvent       = comGUID{0xe2fda4be, 0x5456, 0x406c, [8]byte{0xa2, 0x61, 0x3d, 0x45, 0x21, 0x38, 0x36, 0x2c}}
 )
-
-// installLifecycle reports the page's events and console from the web view.
-func installLifecycle(w webview2.WebView, onPage func(PageEvent), onConsole func(ConsoleMessage)) (func(), error) {
-	core, err := webViewCore(w)
-	if err != nil {
-		return nil, err
-	}
-
-	stop, err := subscribeLifecycle(core, onPage, onConsole)
-	if err != nil {
-		core.call(comRelease)
-		return nil, err
-	}
-
-	return func() {
-		stop()
-		core.call(comRelease)
-	}, nil
-}
 
 // coreSource is the address the web view shows.
 func coreSource(core *comObject) string {

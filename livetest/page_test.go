@@ -183,3 +183,40 @@ func TestWindowWithoutHandlersUsesTheAppsAndFailuresAreReported(t *testing.T) {
 
 	t.Logf("closed port: %+v", got)
 }
+
+func TestExternalWindowIsolation(t *testing.T) {
+	probe := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Cookie"), "shell_session_") || r.URL.Query().Has("shell_token") {
+			t.Error("app credentials reached the external origin")
+		}
+		switch r.URL.Path {
+		case "/probe":
+			probe <- r.URL.RawQuery
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><script>
+				const handlers = window.webkit?.messageHandlers;
+				fetch("/probe?shell="+typeof window.shell+"&reveal="+typeof window.__shellReveal+
+					"&commands="+typeof handlers?.shellCommandState+"&console="+typeof handlers?.shellConsole);
+			</script>`)
+		}
+	}))
+	defer server.Close()
+
+	w := create(t, shell.WindowOptions{External: true, Hidden: true, Title: "External"})
+	for range 2 {
+		if err := w.Navigate(server.URL); err != nil {
+			t.Fatal(err)
+		}
+		if got := receive(t, probe); got != "shell=undefined&reveal=undefined&commands=undefined&console=undefined" {
+			t.Fatalf("external page saw %q", got)
+		}
+		if err := w.ShowError("Error", "<b>not markup</b>"); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.ShowLoading("Retry"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

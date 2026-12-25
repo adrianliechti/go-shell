@@ -36,3 +36,14 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 	t.Fatalf("timed out waiting for %s", what)
 }
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for a native event")
+		panic("unreachable")
+	}
+}

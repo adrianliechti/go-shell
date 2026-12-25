@@ -94,7 +94,7 @@ type shellWindow struct {
 
 // newWebView creates a web view window, cloaked until its page has painted,
 // with the shell's window procedure, page bridge and policies installed.
-func (a *winApp) newWebView(spec windowSpec) (*shellWindow, error) {
+func (a *winApp) newWebView(spec windowSpec, hooks *windowHooks) (*shellWindow, error) {
 	// go-webview2 shows and focuses its window during construction.
 	unhook := cloakNextWindow(spec.noActivate || spec.hidden)
 
@@ -135,26 +135,18 @@ func (a *winApp) newWebView(spec windowSpec) (*shellWindow, error) {
 
 	sw := &shellWindow{app: a, view: w, hwnd: uintptr(w.Window())}
 
+	sw.reveal = newWindowReveal(cloaked)
 	if spec.external {
 		sw.external = &externalState{}
-	}
-
-	// Install the reveal bridge first, giving WebView2's asynchronous document
-	// initialization registration the whole native setup interval to complete
-	// before Navigate. The reveal remains a fail-open cleanup guard until the
-	// native window is destroyed.
-	sw.reveal = newWindowReveal(cloaked)
-
-	if err := w.Bind("__shellReveal", sw.reveal.reveal); err != nil {
-		sw.reveal.close()
-		procDestroyWindow.Call(sw.hwnd)
-		return nil, fmt.Errorf("shell: bind Windows reveal callback: %w", err)
-	}
-
-	w.Init(revealScript)
-
-	// The page of an external window is not the app's: it learns nothing of it.
-	if !spec.external {
+	} else {
+		// Register the paint notification early. WebView2 adds document
+		// scripts asynchronously, so setup can overlap with registration.
+		if err := w.Bind("__shellReveal", sw.reveal.reveal); err != nil {
+			sw.reveal.close()
+			procDestroyWindow.Call(sw.hwnd)
+			return nil, fmt.Errorf("shell: bind Windows reveal callback: %w", err)
+		}
+		w.Init(revealScript)
 		w.Init(shellEnvironmentScript("windows", spec.overlay))
 	}
 
@@ -176,48 +168,15 @@ func (a *winApp) newWebView(spec windowSpec) (*shellWindow, error) {
 	}
 	sw.chromium = chromium
 
-	if a.opts.ZoomCommands {
-		// The app zooms its content: Ctrl with +, - or 0 and with the
-		// mouse wheel reach the page.
-		settings, err := chromium.GetSettings()
-		if err == nil {
-			err = settings.PutIsZoomControlEnabled(false)
-		}
-		if err != nil {
-			return fail(fmt.Errorf("shell: configure Windows zoom: %w", err))
-		}
-	}
-
 	takeDispatched, err := webViewDispatchQueue(w)
 	if err != nil {
 		return fail(fmt.Errorf("shell: configure Windows web view: %w", err))
 	}
 	sw.takeDispatched = takeDispatched
 
-	var stopNavigation func()
-
-	if sw.external != nil {
-		stopNavigation, err = installNavigationPolicyAllowing(w, sw.external.allow, dispatch, func(raw string) {
-			// Never hand arbitrary protocol handlers to an embedded site.
-			if u, err := validateExternalURL(raw); err == nil {
-				openExternalURL(u.String())
-			}
-		})
-	} else {
-		stopNavigation, err = installNavigationPolicy(w, a.base, dispatch)
+	if err := sw.configureWebView(spec, hooks); err != nil {
+		return fail(fmt.Errorf("shell: configure Windows web view: %w", err))
 	}
-
-	if err != nil {
-		return fail(fmt.Errorf("shell: configure Windows navigation: %w", err))
-	}
-	sw.cleanup = append(sw.cleanup, stopNavigation)
-
-	stopPermissions, err := installPermissionPolicy(w, a.base, spec.microphone)
-	if err != nil {
-		return fail(fmt.Errorf("shell: configure Windows permissions: %w", err))
-	}
-	sw.cleanup = append(sw.cleanup, stopPermissions)
-
 	return sw, nil
 }
 
@@ -242,26 +201,16 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	front := a.referenceWindow()
 	foreground, _, _ := procGetForegroundWindow.Call()
 
-	sw, err := a.newWebView(spec)
+	if hooks == nil {
+		hooks = &windowHooks{}
+	}
+	hooks.preparePageHandlers(a.opts)
+	sw, err := a.newWebView(spec, hooks)
 	if err != nil {
 		return nil, err
 	}
 
 	w, hwnd := sw.view, sw.hwnd
-
-	if hooks == nil {
-		hooks = &windowHooks{}
-	}
-	hooks.preparePageHandlers(a.opts)
-	if hooks.onPage != nil || hooks.onConsole != nil {
-		stop, err := installLifecycle(w, hooks.onPage, hooks.onConsole)
-		if err != nil {
-			sw.close()
-			return nil, fmt.Errorf("shell: configure Windows page events: %w", err)
-		}
-
-		sw.cleanup = append(sw.cleanup, stop)
-	}
 
 	if spec.minWidth > 0 || spec.minHeight > 0 {
 		minWidth := scaleForDPI(spec.minWidth)
@@ -353,11 +302,11 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 
 	if sw.external != nil {
 		sw.showStatus(pageStatus{heading: cmp.Or(spec.loading, "Loading")})
+		sw.reveal.arm(nil, dispatch)
 	} else {
 		w.Navigate(address)
+		sw.reveal.arm(w, dispatch)
 	}
-
-	sw.reveal.arm(w, dispatch)
 
 	if sw.placementPath != "" {
 		sw.placement = trackPlacement(hwnd)

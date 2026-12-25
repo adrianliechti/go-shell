@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -91,17 +90,6 @@ func TestMain(m *testing.M) {
 	os.Exit(<-code)
 }
 
-func receive[T any](t *testing.T, ch <-chan T) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for a native event")
-		panic("unreachable")
-	}
-}
-
 func TestWindow(t *testing.T) {
 	closed := make(chan struct{})
 	w := create(t, shell.WindowOptions{
@@ -147,41 +135,6 @@ func TestWindow(t *testing.T) {
 	receive(t, closed)
 	if w.Visible() || !errors.Is(w.Show(), shell.ErrWindowClosed) {
 		t.Fatal("closed handle still works")
-	}
-}
-
-func TestExternalWindowIsolation(t *testing.T) {
-	probe := make(chan string, 4)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.Header.Get("Cookie"), "shell_session_") || r.URL.Query().Has("shell_token") {
-			t.Error("app credentials reached the external origin")
-		}
-		switch r.URL.Path {
-		case "/probe":
-			probe <- r.URL.RawQuery
-		default:
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, `<!doctype html><script>
-				fetch("/probe?shell="+typeof window.shell+"&commands="+typeof window.webkit?.messageHandlers?.shellCommandState)
-			</script>`)
-		}
-	}))
-	defer server.Close()
-
-	w := create(t, shell.WindowOptions{External: true, Hidden: true, Title: "External"})
-	for range 2 {
-		if err := w.Navigate(server.URL); err != nil {
-			t.Fatal(err)
-		}
-		if got := receive(t, probe); got != "shell=undefined&commands=undefined" {
-			t.Fatalf("external page saw %q", got)
-		}
-		if err := w.ShowError("Error", "<b>not markup</b>"); err != nil {
-			t.Fatal(err)
-		}
-		if err := w.ShowLoading("Retry"); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 

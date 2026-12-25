@@ -282,7 +282,10 @@ func (r *windowReveal) arm(w webview2.WebView, dispatch func(func())) {
 	})
 	r.timerMu.Unlock()
 
-	r.scheduleProbe(w, dispatch)
+	// External content uses a native completion event, never a script.
+	if w != nil {
+		r.scheduleProbe(w, dispatch)
+	}
 }
 
 func (r *windowReveal) scheduleProbe(w webview2.WebView, dispatch func(func())) {
