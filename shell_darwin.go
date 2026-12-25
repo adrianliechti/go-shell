@@ -33,6 +33,7 @@ var mainQueue struct {
 // macApp belongs to the AppKit thread for the duration of Run.
 type macApp struct {
 	opts          Options
+	hotkeys       macHotkeys
 	displayEvents callbacks
 	systemEvents  callbacks
 }
@@ -63,6 +64,7 @@ func (s *cStrings) free() {
 func run(opts Options) error {
 	darwinApp = &macApp{opts: opts}
 	defer func() { darwinApp = nil }()
+	defer darwinApp.hotkeys.close()
 
 	menu, err := json.Marshal(opts.FileMenu)
 	if err != nil {

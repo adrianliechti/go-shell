@@ -274,3 +274,31 @@ func TestUnresponsivePageRecovers(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterAndReleaseShortcut(t *testing.T) {
+	const shortcut = "Cmd+Ctrl+Option+Shift+K"
+	for range 2 {
+		key, err := shell.RegisterHotkey(shortcut, func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { key.Unregister() })
+		if key.String() != shortcut {
+			t.Fatalf("shortcut = %q", key)
+		}
+		if duplicate, err := shell.RegisterHotkey(shortcut, func() {}); err == nil {
+			duplicate.Unregister()
+			t.Error("a second registration succeeded")
+		}
+		if err := key.Unregister(); err != nil {
+			t.Fatal(err)
+		}
+		if err := key.Unregister(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if key, err := shell.RegisterHotkey("Cmd+F24", func() {}); err == nil {
+		key.Unregister()
+		t.Fatal("macOS accepted an unmapped key")
+	}
+}

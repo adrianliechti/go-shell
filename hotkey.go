@@ -134,13 +134,15 @@ type Hotkey struct {
 // RegisterHotkey makes a shortcut work in every app, also while none of the
 // app's windows is focused, and calls fn when it is pressed. The shortcut is
 // written like "Alt+Space", "Ctrl+Shift+K" or "F13": any of Ctrl, Alt, Shift and
-// Win, then one key. Holding the keys down does not repeat the call.
+// Win (Command on macOS), then one key. Option is an alias for Alt. Holding
+// the keys down does not repeat the call. macOS supports F1 through F20
+// and resolves letters against the keyboard layout at registration.
 //
 // fn runs on a goroutine of its own, one call at a time and in order. Only one
-// app can hold a shortcut: when another already has it, or Windows keeps it for
+// app can hold a shortcut: when another already has it, or the OS keeps it for
 // itself, RegisterHotkey returns an error and nothing is registered. Like
 // NewWindow it must be called while Run is active and never from the main
-// goroutine. Windows only.
+// goroutine.
 func RegisterHotkey(shortcut string, fn func()) (*Hotkey, error) {
 	if !windowHandles {
 		return nil, errors.ErrUnsupported

@@ -37,3 +37,6 @@ func readClipboard() (clipboardData, error) { return clipboardData{}, errors.Err
 func claimInstance(string, []string, func([]string)) (func(), error) {
 	return nil, errors.ErrUnsupported
 }
+
+func registerHotkey(accelerator, string, func()) (int, error) { return 0, errors.ErrUnsupported }
+func unregisterHotkey(int) error                              { return errors.ErrUnsupported }
