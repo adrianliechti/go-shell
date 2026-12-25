@@ -144,7 +144,7 @@ type Hotkey struct {
 // NewWindow it must be called while Run is active and never from the main
 // goroutine.
 func RegisterHotkey(shortcut string, fn func()) (*Hotkey, error) {
-	if !windowHandles {
+	if !desktopSupported {
 		return nil, errors.ErrUnsupported
 	}
 

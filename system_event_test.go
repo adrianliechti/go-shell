@@ -35,7 +35,7 @@ func TestSystemEventsAreDistinct(t *testing.T) {
 }
 
 func TestOnSystemEventIsUnsupportedWithoutWindowHandles(t *testing.T) {
-	if windowHandles {
+	if desktopSupported {
 		t.Skip("this platform supports it")
 	}
 
@@ -46,7 +46,7 @@ func TestOnSystemEventIsUnsupportedWithoutWindowHandles(t *testing.T) {
 }
 
 func TestDarkModeIsFalseWithoutAThemeSetting(t *testing.T) {
-	if windowHandles {
+	if desktopSupported {
 		t.Skip("reads the user's setting")
 	}
 

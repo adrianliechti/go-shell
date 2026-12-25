@@ -69,7 +69,6 @@ type shellWindow struct {
 	auxiliary bool
 	popover   bool
 	closed    bool
-	focused   bool // last focus state reported to hooks.onFocus
 
 	// keepInWorkArea limits where the user can drag the window; see clampToWorkArea.
 	keepInWorkArea bool
@@ -287,9 +286,14 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 			hooks.renderer.attach(newDCDevice(hwnd))
 		}
 		if hooks.window != nil {
-			hooks.window.attach(hwnd, winControl{sw: sw})
+			hooks.window.attach(hwnd, winControl{hooks.window})
 		}
 		sw.hooks = hooks
+		if hooks.onFocus != nil {
+			// The initial WM_ACTIVATE may have preceded subclassing.
+			active, _, _ := procGetForegroundWindow.Call()
+			hooks.focusChanged(active == hwnd)
+		}
 	}
 
 	a.windows = append(a.windows, sw)
@@ -456,10 +460,8 @@ func shellWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 			sw.app.active = sw
 		}
 
-		if !sw.popover && sw.hooks != nil && sw.hooks.onFocus != nil && sw.focused == inactive {
-			sw.focused = !inactive
-			focused, onFocus := sw.focused, sw.hooks.onFocus
-			sw.hooks.events.post(func() { onFocus(focused) })
+		if !sw.closed {
+			sw.hooks.focusChanged(!inactive)
 		}
 
 		return r
@@ -514,6 +516,11 @@ func shellWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 		// The class brush would paint over the transparent pixels.
 		if sw.transparent {
 			return 1
+		}
+
+	case wmShowWindow:
+		if sw.clickThrough {
+			sw.trackMouse(wp != 0)
 		}
 
 	case wmTimer:
@@ -611,13 +618,17 @@ func cascadeRect(front, work rect, offset int32) rect {
 	return rect{Left: x, Top: y, Right: x + w, Bottom: y + h}
 }
 
+func currentRect(hwnd uintptr) (rect, bool) {
+	var r rect
+	ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	return r, ok != 0
+}
+
 // restoredRect is the window's rectangle in screen coordinates, or for a
 // minimized or maximized window the one it restores to.
 func restoredRect(hwnd uintptr) (rect, bool) {
 	if !isIconic(hwnd) && !isZoomed(hwnd) {
-		var r rect
-		ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
-		return r, ok != 0
+		return currentRect(hwnd)
 	}
 
 	wp := windowPlacement{Length: uint32(unsafe.Sizeof(windowPlacement{}))}

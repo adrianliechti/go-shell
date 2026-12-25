@@ -23,6 +23,7 @@ const (
 	wsExTransparent = 0x00000020
 	lwaAlpha        = 0x2
 	wmTimer         = 0x0113
+	wmShowWindow    = 0x0018
 
 	clickThroughTimerID = 0x5C71
 	clickThroughTick    = 16 // milliseconds; Windows rounds timers up to its own resolution
@@ -81,8 +82,8 @@ func (sw *shellWindow) setClickThrough(on bool) {
 			procSetLayeredWindowAttributes.Call(sw.hwnd, 0, 255, lwaAlpha)
 		}
 
-		procSetTimer.Call(sw.hwnd, clickThroughTimerID, clickThroughTick, 0)
-		sw.updateClickThrough()
+		visible, _, _ := procIsWindowVisible.Call(sw.hwnd)
+		sw.trackMouse(visible != 0)
 		return
 	}
 
@@ -107,6 +108,19 @@ func (sw *shellWindow) setInteractiveRegions(regions []Rect) {
 	}
 
 	if sw.clickThrough {
+		visible, _, _ := procIsWindowVisible.Call(sw.hwnd)
+		sw.trackMouse(visible != 0)
+	}
+}
+
+// Only windows with a mix of interactive and passive areas need to poll.
+// A window that is entirely click-through just needs the style set once.
+func (sw *shellWindow) trackMouse(visible bool) {
+	procKillTimer.Call(sw.hwnd, clickThroughTimerID)
+	if len(sw.interactive) == 0 {
+		sw.passMouse(true)
+	} else if visible {
+		procSetTimer.Call(sw.hwnd, clickThroughTimerID, clickThroughTick, 0)
 		sw.updateClickThrough()
 	}
 }
@@ -117,12 +131,15 @@ func (sw *shellWindow) updateClickThrough() {
 		return
 	}
 
-	bounds, ok := restoredRect(sw.hwnd)
+	bounds, ok := currentRect(sw.hwnd)
 	if !ok {
 		return
 	}
 
-	want := clickThroughWanted(cursorPosition(), bounds, sw.interactive, mouseButtonDown(), sw.passing)
+	sw.passMouse(clickThroughWanted(cursorPosition(), bounds, sw.interactive, mouseButtonDown(), sw.passing))
+}
+
+func (sw *shellWindow) passMouse(want bool) {
 	if want == sw.passing {
 		return
 	}
@@ -140,23 +157,15 @@ func (sw *shellWindow) updateClickThrough() {
 }
 
 func (c winControl) setClickThrough(on bool) error {
-	return runOnMain(func() error {
-		if c.sw.closed {
-			return ErrWindowClosed
-		}
-
-		c.sw.setClickThrough(on)
+	return c.do(func(sw *shellWindow) error {
+		sw.setClickThrough(on)
 		return nil
 	})
 }
 
 func (c winControl) setInteractiveRegions(regions []Rect) error {
-	return runOnMain(func() error {
-		if c.sw.closed {
-			return ErrWindowClosed
-		}
-
-		c.sw.setInteractiveRegions(regions)
+	return c.do(func(sw *shellWindow) error {
+		sw.setInteractiveRegions(regions)
 		return nil
 	})
 }

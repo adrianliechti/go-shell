@@ -144,7 +144,7 @@ func TestHooksWithOnlyTheNewOptionsAreNotEmpty(t *testing.T) {
 func TestCreateWindowNeedsTheShellRunning(t *testing.T) {
 	_, err := CreateWindow(WindowOptions{})
 
-	if windowHandles {
+	if desktopSupported {
 		if !errors.Is(err, errWindowNotRunning) {
 			t.Fatalf("CreateWindow = %v, want %v", err, errWindowNotRunning)
 		}
@@ -158,7 +158,7 @@ func TestCreateWindowNeedsTheShellRunning(t *testing.T) {
 }
 
 func TestOpenWindowRefusesOptionsThisPlatformCannotHonour(t *testing.T) {
-	if windowHandles {
+	if desktopSupported {
 		t.Skip("supported here")
 	}
 
@@ -172,5 +172,36 @@ func TestOpenWindowRefusesOptionsThisPlatformCannotHonour(t *testing.T) {
 		if err := OpenWindow(opts); !errors.Is(err, errors.ErrUnsupported) {
 			t.Errorf("%s: OpenWindow = %v, want %v", name, err, errors.ErrUnsupported)
 		}
+	}
+}
+
+func TestWindowWithoutNativeHandle(t *testing.T) {
+	for _, w := range []*Window{nil, {}} {
+		if w.Handle() != 0 || w.Visible() || w.Close() != nil {
+			t.Fatal("empty handle behaves like an open window")
+		}
+		if _, err := w.Bounds(); !errors.Is(err, ErrWindowClosed) {
+			t.Fatalf("Bounds() = %v, want ErrWindowClosed", err)
+		}
+		for _, call := range []func() error{w.Show, w.ShowInactive, w.Hide} {
+			if err := call(); !errors.Is(err, ErrWindowClosed) {
+				t.Fatalf("window method returned %v, want ErrWindowClosed", err)
+			}
+		}
+	}
+}
+
+func TestWindowFocusReportsOnlyChanges(t *testing.T) {
+	events := make(chan bool, 8)
+	w := &windowHooks{onFocus: func(focused bool) { events <- focused }}
+	for _, active := range []bool{false, true, true, false, false} {
+		w.focusChanged(active)
+	}
+	w.events.post(func() { close(events) })
+	if !<-events || <-events {
+		t.Fatal("want one focus and one blur, in order")
+	}
+	if _, ok := <-events; ok {
+		t.Fatal("duplicate focus event")
 	}
 }

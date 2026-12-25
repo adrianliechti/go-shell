@@ -187,7 +187,7 @@ func TestPageHandlersCountAsHooks(t *testing.T) {
 }
 
 func TestPageOptionsAreUnsupportedWithoutWindowHandles(t *testing.T) {
-	if windowHandles {
+	if desktopSupported {
 		t.Skip("this platform supports them")
 	}
 

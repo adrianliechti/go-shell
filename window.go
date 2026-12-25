@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 )
 
-const windowHandles = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+const desktopSupported = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
 // ErrWindowClosed is returned by Window methods once the window is destroyed.
 var ErrWindowClosed = errors.New("shell: window is closed")
@@ -60,7 +60,7 @@ type Insets struct {
 // CreateWindow opens another window of the running app, like OpenWindow, and
 // returns a handle to it. It returns when the native window opens.
 func CreateWindow(opts WindowOptions) (*Window, error) {
-	if !windowHandles {
+	if !desktopSupported {
 		return nil, errors.ErrUnsupported
 	}
 
@@ -79,10 +79,19 @@ func (w *Window) attach(native uintptr, ctl windowControl) {
 	w.ctl = ctl
 }
 
+// The zero value has no native window and behaves like a closed handle.
+func (w *Window) isClosed() bool {
+	return w == nil || w.ctl == nil || w.closed.Load()
+}
+
 // Handle returns the HWND on Windows or the NSWindow pointer on macOS.
+// It returns zero after the window closes.
 // The handle is borrowed and valid only until the window closes. AppKit
 // operations on this pointer must run on the main thread.
 func (w *Window) Handle() uintptr {
+	if w.isClosed() {
+		return 0
+	}
 	return w.native
 }
 
@@ -90,7 +99,7 @@ func (w *Window) Handle() uintptr {
 // to the front. A window opened with NoActivate is shown without taking the
 // focus, like ShowInactive.
 func (w *Window) Show() error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -101,7 +110,7 @@ func (w *Window) Show() error {
 // is working in keeps the keyboard focus. A window opened Hidden is shown for
 // the first time this way too.
 func (w *Window) ShowInactive() error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -111,7 +120,7 @@ func (w *Window) ShowInactive() error {
 // Hide takes the window off the screen without closing it. Show brings it back
 // with its page and state intact.
 func (w *Window) Hide() error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -121,23 +130,28 @@ func (w *Window) Hide() error {
 // Close destroys the window even when HideOnClose is set. Closing a window
 // that is already closed does nothing.
 func (w *Window) Close() error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return nil
 	}
 
-	return w.ctl.close()
+	// Another close may have won while this request was queued.
+	err := w.ctl.close()
+	if err == ErrWindowClosed {
+		return nil
+	}
+	return err
 }
 
 // Visible reports whether the window is on screen. A minimized window is still
 // visible.
 func (w *Window) Visible() bool {
-	return !w.closed.Load() && w.ctl.visible()
+	return !w.isClosed() && w.ctl.visible()
 }
 
 // Bounds returns the outer rectangle, frame included. A minimized or
 // maximized window reports the rectangle it returns to.
 func (w *Window) Bounds() (Rect, error) {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return Rect{}, ErrWindowClosed
 	}
 
@@ -150,7 +164,7 @@ func (w *Window) Bounds() (Rect, error) {
 // WindowOptions.KeepInWorkArea, which only applies when the user moves the
 // window.
 func (w *Window) SetBounds(r Rect) error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -171,7 +185,7 @@ func (w *Window) SetBounds(r Rect) error {
 // region can still go to the window behind. The state never changes while a
 // mouse button is held, so a drag that leaves a region carries on.
 func (w *Window) SetClickThrough(on bool) error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -183,7 +197,7 @@ func (w *Window) SetClickThrough(on bool) error {
 // (CSS pixels times devicePixelRatio) or macOS points. They replace the earlier
 // regions and apply whenever the window is click-through, now or later.
 func (w *Window) SetInteractiveRegions(regions []Rect) error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -202,7 +216,7 @@ func (w *Window) SetInteractiveRegions(regions []Rect) error {
 // may return an error until the button appears. On macOS the most recent
 // badge wins and its window owns it until cleared, replaced or closed.
 func (w *Window) SetOverlayIcon(png []byte, description string) error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -222,7 +236,7 @@ var errNotExternal = errors.New("shell: the window was not opened with External"
 // other origins open in the default browser. Call it again to load another
 // address, for another origin too.
 func (w *Window) Navigate(address string) error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 
@@ -252,7 +266,7 @@ func (w *Window) ShowError(heading, message string) error {
 }
 
 func (w *Window) showStatus(s pageStatus) error {
-	if w.closed.Load() {
+	if w.isClosed() {
 		return ErrWindowClosed
 	}
 

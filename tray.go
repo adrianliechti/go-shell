@@ -61,7 +61,7 @@ func (t *TrayOptions) validate() error {
 		return errors.New("shell: Tray.Icon must be a PNG")
 	}
 
-	if (t.OnClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !windowHandles {
+	if (t.OnClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !desktopSupported {
 		return errors.ErrUnsupported
 	}
 
@@ -115,7 +115,7 @@ func validateTrayMenu(items []MenuItem) error {
 // NewWindow it must be called while Run is active and never from the main
 // goroutine; it needs Tray.OnMenuCommand to have been set.
 func SetTrayMenu(items []MenuItem) error {
-	if !windowHandles {
+	if !desktopSupported {
 		return errors.ErrUnsupported
 	}
 

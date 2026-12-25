@@ -12,8 +12,8 @@ func validTray(t *testing.T) TrayOptions {
 }
 
 func TestTrayMenuItemsNeedATitleAndACommand(t *testing.T) {
-	if !windowHandles {
-		t.Skip("the tray menu is Windows only")
+	if !desktopSupported {
+		t.Skip("native tray menus require macOS or Windows")
 	}
 
 	for name, items := range map[string][]MenuItem{
@@ -40,8 +40,8 @@ func TestTrayMenuItemsNeedATitleAndACommand(t *testing.T) {
 }
 
 func TestTrayMenuNeedsAReceiver(t *testing.T) {
-	if !windowHandles {
-		t.Skip("the tray menu is Windows only")
+	if !desktopSupported {
+		t.Skip("native tray menus require macOS or Windows")
 	}
 
 	tray := validTray(t)
@@ -53,7 +53,7 @@ func TestTrayMenuNeedsAReceiver(t *testing.T) {
 }
 
 func TestTrayCallbacksAreUnsupportedWhereThereIsNoNativeTray(t *testing.T) {
-	if windowHandles {
+	if desktopSupported {
 		t.Skip("supported here")
 	}
 
@@ -73,8 +73,8 @@ func TestTrayCallbacksAreUnsupportedWhereThereIsNoNativeTray(t *testing.T) {
 }
 
 func TestSetTrayMenuNeedsTheShellRunning(t *testing.T) {
-	if !windowHandles {
-		t.Skip("the tray menu is Windows only")
+	if !desktopSupported {
+		t.Skip("native tray menus require macOS or Windows")
 	}
 
 	if err := SetTrayMenu([]MenuItem{{Title: "A", Command: "a"}}); !errors.Is(err, errWindowNotRunning) {

@@ -83,7 +83,7 @@ func openWindow(params map[string]string, hooks *windowHooks, show bool) error {
 //export shellFocusChanged
 func shellFocusChanged(ctx C.uintptr_t, focused C.bool) {
 	w := cgo.Handle(ctx).Value().(*windowHooks)
-	w.events.post(func() { w.onFocus(bool(focused)) })
+	w.focusChanged(bool(focused))
 }
 
 type macControl struct{ window *Window }
@@ -113,11 +113,7 @@ func (c macControl) hide() error {
 }
 
 func (c macControl) close() error {
-	err := c.do(func(w C.uintptr_t) { C.ShellWindowClose(w) })
-	if err == ErrWindowClosed {
-		return nil
-	}
-	return err
+	return c.do(func(w C.uintptr_t) { C.ShellWindowClose(w) })
 }
 
 func (c macControl) visible() bool {

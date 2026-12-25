@@ -217,7 +217,7 @@ func TestExternalWindowsIgnoreTheAppsTitleBarOverlay(t *testing.T) {
 }
 
 func TestOpenWindowRefusesExternal(t *testing.T) {
-	if !windowHandles {
+	if !desktopSupported {
 		t.Skip("windows only")
 	}
 

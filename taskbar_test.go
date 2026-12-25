@@ -59,11 +59,11 @@ func TestRunRejectsABadAppUserModelID(t *testing.T) {
 		t.Fatal("Run accepted an AppUserModelID with a space")
 	}
 
-	if windowHandles && errors.Is(err, errors.ErrUnsupported) {
+	if desktopSupported && errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("Run = %v, want a validation error", err)
 	}
 
-	if !windowHandles && !errors.Is(err, errors.ErrUnsupported) {
+	if !desktopSupported && !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("Run = %v, want ErrUnsupported", err)
 	}
 }

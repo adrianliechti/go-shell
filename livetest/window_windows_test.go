@@ -88,7 +88,8 @@ func send(hwnd uintptr, msg, wparam uintptr) {
 func TestCreateWindowReturnsAWorkingHandle(t *testing.T) {
 	w := create(t, shell.WindowOptions{})
 
-	if w.Handle() == 0 || !isWindow(w.Handle()) {
+	hwnd := w.Handle()
+	if hwnd == 0 || !isWindow(hwnd) {
 		t.Fatalf("Handle() = %#x is not a window", w.Handle())
 	}
 
@@ -100,7 +101,7 @@ func TestCreateWindowReturnsAWorkingHandle(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	if isWindow(w.Handle()) {
+	if isWindow(hwnd) || w.Handle() != 0 {
 		t.Fatal("the native window outlived Close")
 	}
 
@@ -167,7 +168,8 @@ func TestHideOnCloseKeepsTheWindowUntilItIsClosedExplicitly(t *testing.T) {
 	w := create(t, shell.WindowOptions{HideOnClose: true, OnClose: func() { closed <- struct{}{} }})
 
 	// What the close button sends.
-	send(w.Handle(), wmClose, 0)
+	hwnd := w.Handle()
+	send(hwnd, wmClose, 0)
 
 	if !isWindow(w.Handle()) {
 		t.Fatal("the window was destroyed instead of hidden")
@@ -195,7 +197,7 @@ func TestHideOnCloseKeepsTheWindowUntilItIsClosedExplicitly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if isWindow(w.Handle()) {
+	if isWindow(hwnd) || w.Handle() != 0 {
 		t.Fatal("Close did not destroy a hide-on-close window")
 	}
 

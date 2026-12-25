@@ -60,31 +60,23 @@ func (sw *shellWindow) showStatus(s pageStatus) {
 }
 
 func (c winControl) navigate(address string) error {
-	return runOnMain(func() error {
-		if c.sw.closed {
-			return ErrWindowClosed
-		}
-
+	return c.do(func(sw *shellWindow) error {
 		u, err := url.Parse(address)
 		if err != nil {
 			return err
 		}
 
-		c.sw.external.base = *u
-		c.sw.external.status = 0
-		c.sw.view.Navigate(address)
+		sw.external.base = *u
+		sw.external.status = 0
+		sw.view.Navigate(address)
 
 		return nil
 	})
 }
 
 func (c winControl) showStatus(s pageStatus) error {
-	return runOnMain(func() error {
-		if c.sw.closed {
-			return ErrWindowClosed
-		}
-
-		c.sw.showStatus(s)
+	return c.do(func(sw *shellWindow) error {
+		sw.showStatus(s)
 
 		return nil
 	})

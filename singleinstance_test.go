@@ -37,7 +37,7 @@ func TestInstanceKeyIsStableDistinctAndSafeInKernelNames(t *testing.T) {
 }
 
 func TestSingleInstanceOptionsAreChecked(t *testing.T) {
-	if !windowHandles {
+	if !desktopSupported {
 		err := Run(Options{Title: "App", URL: "http://127.0.0.1:1", SingleInstance: "x"})
 		if !errors.Is(err, errors.ErrUnsupported) {
 			t.Fatalf("Run = %v, want %v", err, errors.ErrUnsupported)

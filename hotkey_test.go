@@ -94,7 +94,7 @@ func TestEveryNamedKeyHasAUniqueSpelling(t *testing.T) {
 }
 
 func TestRegisterHotkeyChecksBeforeItTouchesTheSystem(t *testing.T) {
-	if !windowHandles {
+	if !desktopSupported {
 		if _, err := RegisterHotkey("Alt+Space", func() {}); !errors.Is(err, errors.ErrUnsupported) {
 			t.Fatalf("RegisterHotkey = %v, want %v", err, errors.ErrUnsupported)
 		}

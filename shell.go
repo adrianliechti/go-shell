@@ -213,7 +213,7 @@ func Run(opts Options) error {
 		return errors.New("shell: Hidden requires Tray")
 	}
 
-	if !windowHandles && (opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
+	if !desktopSupported && (opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
 		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "") {
 		return errors.ErrUnsupported
 	}
@@ -485,7 +485,7 @@ func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 		return err
 	}
 
-	if (opts.HideOnClose || opts.OnFocusChange != nil || opts.OnPageEvent != nil || opts.OnConsole != nil || spec != (windowSpec{})) && !windowHandles {
+	if (opts.HideOnClose || opts.OnFocusChange != nil || opts.OnPageEvent != nil || opts.OnConsole != nil || spec != (windowSpec{})) && !desktopSupported {
 		return errors.ErrUnsupported
 	}
 
@@ -538,12 +538,21 @@ type windowHooks struct {
 	auxiliary   bool
 	hideOnClose bool
 	onFocus     func(focused bool)
+	focused     bool // updated on the UI thread
 	onPage      func(PageEvent)
 	onConsole   func(ConsoleMessage)
 	spec        windowSpec
 	window      *Window // set by CreateWindow
 	events      callbacks
 	once        sync.Once
+}
+
+func (w *windowHooks) focusChanged(focused bool) {
+	if w == nil || w.onFocus == nil || w.focused == focused {
+		return
+	}
+	w.focused = focused
+	w.events.post(func() { w.onFocus(focused) })
 }
 
 func (w *windowHooks) empty() bool {

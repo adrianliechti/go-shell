@@ -107,15 +107,11 @@ func (sw *shellWindow) setOverlayIcon(png []byte, description string) error {
 }
 
 func (c winControl) setOverlayIcon(png []byte, description string) error {
-	return runOnMain(func() error {
-		if c.sw.closed {
-			return ErrWindowClosed
-		}
-
-		if len(png) > 0 && c.sw.skipTaskbar {
+	return c.do(func(sw *shellWindow) error {
+		if len(png) > 0 && sw.skipTaskbar {
 			return errors.New("shell: a window opened with SkipTaskbar has no taskbar button to badge")
 		}
 
-		return c.sw.setOverlayIcon(png, description)
+		return sw.setOverlayIcon(png, description)
 	})
 }

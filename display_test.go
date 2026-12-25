@@ -6,7 +6,7 @@ import (
 )
 
 func TestDisplayCallsOnAPlatformWithoutThemAreUnsupported(t *testing.T) {
-	if windowHandles {
+	if desktopSupported {
 		t.Skip("supported here")
 	}
 
