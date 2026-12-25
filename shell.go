@@ -147,8 +147,7 @@ type Options struct {
 	// SingleInstance makes the app run once per user session. It is a name for
 	// the app, such as "com.example.app". A second copy started while the first
 	// runs sends its command-line arguments to the first, and Run returns
-	// ErrAlreadyRunning in the second copy, which should then exit. Windows only:
-	// elsewhere Run returns errors.ErrUnsupported.
+	// ErrAlreadyRunning in the second copy, which should then exit.
 	SingleInstance string
 
 	// OnSecondInstance receives the arguments (os.Args[1:]) of each copy that
@@ -171,6 +170,7 @@ type Options struct {
 
 	// instance is the Windows activation target reserved by RunBrowser.
 	instance string
+	single   *singleInstance
 }
 
 func (opts *Options) prepareShutdown() {
@@ -215,8 +215,7 @@ func Run(opts Options) error {
 	}
 
 	if !windowHandles && (opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
-		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "" ||
-		opts.SingleInstance != "" || opts.OnSecondInstance != nil) {
+		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "") {
 		return errors.ErrUnsupported
 	}
 
@@ -235,12 +234,13 @@ func Run(opts Options) error {
 			return errors.New("shell: SingleInstance is longer than 200 characters")
 		}
 
-		release, err := acquireSingleInstance(opts.SingleInstance, os.Args[1:], opts.OnSecondInstance)
+		single, err := acquireSingleInstance(opts.SingleInstance, os.Args[1:], opts.OnSecondInstance)
 		if err != nil {
 			return err
 		}
 
-		defer release()
+		opts.single = single
+		defer single.close()
 	}
 
 	if opts.Hidden && opts.Renderer != nil {

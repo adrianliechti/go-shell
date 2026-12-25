@@ -23,20 +23,6 @@ func trayApp(opts TrayOptions, answer string) (*winApp, *[]uintptr) {
 	return a, owners
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-
-	for range 200 {
-		if cond() {
-			return
-		}
-
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	t.Fatalf("timed out waiting for %s", what)
-}
-
 func TestRightClickOpensTheMenuAndReportsTheChosenCommand(t *testing.T) {
 	var mu sync.Mutex
 	var got []string

@@ -3,12 +3,9 @@
 package shell
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -21,31 +18,6 @@ import (
 // pipe. A later copy that finds the mutex taken sends its arguments through the
 // pipe and gives up. The pipe is open to this user alone and refuses remote
 // clients.
-
-// The timeouts are variables so that tests can shorten them.
-var (
-	instanceConnectTimeout = 3 * time.Second // how long a turned-away copy keeps trying to reach the first
-	instanceReplyTimeout   = 5 * time.Second
-	instanceReadTimeout    = 5 * time.Second
-)
-
-// secondInstanceGate keeps the first copy from handing arguments to the app
-// before its first window is open.
-var secondInstanceGate struct {
-	mu   sync.Mutex
-	ch   chan struct{}
-	once *sync.Once
-}
-
-func openSecondInstanceGate() {
-	secondInstanceGate.mu.Lock()
-	ch, once := secondInstanceGate.ch, secondInstanceGate.once
-	secondInstanceGate.mu.Unlock()
-
-	if once != nil {
-		once.Do(func() { close(ch) })
-	}
-}
 
 // instanceNames are the kernel object names for an app, private to the current
 // user and session.
@@ -67,10 +39,10 @@ func instanceNames(id string) (mutex, pipe, sid string, err error) {
 	return `Local\go-shell-` + key, `\\.\pipe\go-shell-` + key, sid, nil
 }
 
-// acquireSingleInstance makes this copy the first one, or hands its arguments
+// claimInstance makes this copy the first one, or hands its arguments
 // to the first and returns ErrAlreadyRunning. The returned function gives the
 // slot up.
-func acquireSingleInstance(id string, args []string, onSecond func([]string)) (func(), error) {
+func claimInstance(id string, args []string, deliver func([]string)) (func(), error) {
 	mutexName, pipeName, sid, err := instanceNames(id)
 	if err != nil {
 		return nil, err
@@ -96,26 +68,13 @@ func acquireSingleInstance(id string, args []string, onSecond func([]string)) (f
 		return nil, fmt.Errorf("shell: cannot take the single-instance lock: %w", err)
 	}
 
-	gate, once := make(chan struct{}), new(sync.Once)
-
-	secondInstanceGate.mu.Lock()
-	secondInstanceGate.ch, secondInstanceGate.once = gate, once
-	secondInstanceGate.mu.Unlock()
-
-	server, err := startInstanceServer(pipeName, sid, func(args []string) {
-		<-gate
-		if onSecond != nil {
-			onSecond(args)
-		}
-	})
+	server, err := startInstanceServer(pipeName, sid, deliver)
 	if err != nil {
 		windows.CloseHandle(mutex)
 		return nil, err
 	}
 
 	return func() {
-		// A callback waiting for the gate must not outlive the app.
-		once.Do(func() { close(gate) })
 		server.stop()
 		windows.CloseHandle(mutex)
 	}, nil
@@ -151,16 +110,7 @@ func sendToFirstInstance(pipeName string, args []string) error {
 	timer := time.AfterFunc(instanceReplyTimeout, func() { windows.CancelIoEx(handle, nil) })
 	defer timer.Stop()
 
-	if err := json.NewEncoder(file).Encode(instanceMessage{Args: args}); err != nil {
-		return err
-	}
-
-	reply := make([]byte, 3)
-	if _, err := io.ReadFull(file, reply); err != nil || string(reply) != "ok\n" {
-		return errors.New("the running app did not confirm")
-	}
-
-	return nil
+	return sendInstanceMessage(file, args)
 }
 
 type instanceServer struct {
@@ -202,7 +152,6 @@ func startInstanceServer(pipeName, sid string, deliver func([]string)) (*instanc
 	}
 
 	s := &instanceServer{pipeName: pipeName, done: make(chan struct{})}
-	events := new(callbacks)
 
 	go func() {
 		defer close(s.done)
@@ -217,7 +166,7 @@ func startInstanceServer(pipeName, sid string, deliver func([]string)) (*instanc
 			if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 				windows.CloseHandle(pipe)
 			} else {
-				go serveInstanceConnection(pipe, events, deliver)
+				go serveInstanceConnection(pipe, deliver)
 			}
 
 			if pipe, err = create(false); err != nil {
@@ -230,7 +179,7 @@ func startInstanceServer(pipeName, sid string, deliver func([]string)) (*instanc
 }
 
 // serveInstanceConnection reads one message, queues it for the app and confirms.
-func serveInstanceConnection(handle windows.Handle, events *callbacks, deliver func([]string)) {
+func serveInstanceConnection(handle windows.Handle, deliver func([]string)) {
 	file := os.NewFile(uintptr(handle), "single-instance pipe")
 	defer file.Close()
 
@@ -238,14 +187,9 @@ func serveInstanceConnection(handle windows.Handle, events *callbacks, deliver f
 	timer := time.AfterFunc(instanceReadTimeout, func() { windows.CancelIoEx(handle, nil) })
 	defer timer.Stop()
 
-	var message instanceMessage
-	if err := json.NewDecoder(io.LimitReader(file, maxInstanceMessage)).Decode(&message); err != nil {
+	if !receiveInstanceMessage(file, deliver) {
 		return
 	}
-
-	events.post(func() { deliver(message.Args) })
-
-	file.Write([]byte("ok\n"))
 	windows.FlushFileBuffers(handle)
 	windows.DisconnectNamedPipe(handle)
 }

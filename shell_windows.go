@@ -79,7 +79,7 @@ func run(opts Options) error {
 		}
 	}
 
-	openSecondInstanceGate()
+	opts.single.ready()
 	a.loop()
 	return nil
 }

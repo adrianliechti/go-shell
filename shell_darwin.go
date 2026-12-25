@@ -42,7 +42,22 @@ var windowQueue struct {
 	pending  []windowRequest
 }
 
+// macApp belongs to the AppKit thread for the duration of Run.
+type macApp struct {
+	opts Options
+}
+
+var darwinApp *macApp
+
+//export shellDidFinishLaunching
+func shellDidFinishLaunching() {
+	darwinApp.opts.single.ready()
+}
+
 func run(opts Options) error {
+	darwinApp = &macApp{opts: opts}
+	defer func() { darwinApp = nil }()
+
 	url := C.CString(opts.URL)
 	defer C.free(unsafe.Pointer(url))
 

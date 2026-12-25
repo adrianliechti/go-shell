@@ -12,6 +12,7 @@ extern void shellWindowClosed(uintptr_t ctx);
 extern void shellOpenURLs(uintptr_t app, uintptr_t window, const char *urls);
 extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
+extern void shellDidFinishLaunching(void);
 extern void shellDrainWindowRequests(int stopping);
 void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView, NSInteger height);
 void ShellPublishTitleBarMetrics(NSWindow *window, WKWebView *webView, NSInteger requestedHeight);
@@ -444,6 +445,7 @@ static ShellApp *gApp;
         [self.launchWindow.webView loadRequest:[NSURLRequest requestWithURL:self.baseURL]];
         self.launchWindow = nil;
     }
+    shellDidFinishLaunching();
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {

@@ -33,3 +33,7 @@ func quit() {}
 func writeClipboard(clipboardData) error { return errors.ErrUnsupported }
 
 func readClipboard() (clipboardData, error) { return clipboardData{}, errors.ErrUnsupported }
+
+func claimInstance(string, []string, func([]string)) (func(), error) {
+	return nil, errors.ErrUnsupported
+}
