@@ -129,8 +129,9 @@ type Options struct {
 
 	// OnSystemEvent runs when the theme changes, the session is locked,
 	// unlocked, connected or disconnected, or the machine suspends or resumes.
-	// Calls run one at a time, in order, on a goroutine of their own. Windows
-	// only: elsewhere Run returns errors.ErrUnsupported.
+	// Calls run one at a time, in order, on a goroutine of their own. On
+	// macOS lock notifications are best effort and session changes refer
+	// to the active user session.
 	OnSystemEvent func(SystemEvent)
 
 	// OnPageEvent reports what happens to the page of a window: loaded, failed

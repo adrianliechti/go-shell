@@ -1258,7 +1258,9 @@ bool ShellRun(const ShellAppOptions *o) {
             ok = shellOpenAppWindow(true);
             if (ok) [NSApp activateIgnoringOtherApps:YES];
         }
+        if (o->systemEvents) [app observeSystemEvents];
         if (ok) [NSApp run];
+        if (o->systemEvents) [app stopSystemEvents];
 
         // The run loop was stopped by applicationShouldTerminate: — take the
         // windows down before control returns to Go.

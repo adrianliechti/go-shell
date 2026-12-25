@@ -34,6 +34,7 @@ var mainQueue struct {
 type macApp struct {
 	opts          Options
 	displayEvents callbacks
+	systemEvents  callbacks
 }
 
 var darwinApp *macApp

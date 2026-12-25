@@ -57,6 +57,11 @@ extern void shellFocusChanged(uintptr_t ctx, bool focused);
 
 @end
 
+@interface ShellApp (SystemEvents)
+- (void)observeSystemEvents;
+- (void)stopSystemEvents;
+@end
+
 // ShellWindow is one window and its web view: it answers the page's dialogs
 // and navigations, and remembers which File menu commands its page enabled.
 @interface ShellWindow : NSObject <NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler>

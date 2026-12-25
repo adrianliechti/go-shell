@@ -9,7 +9,7 @@ import "strconv"
 type SystemEvent int
 
 const (
-	// SystemThemeChanged: the user changed the colors of Windows, between the
+	// SystemThemeChanged reports a change in the system appearance, between the
 	// light and dark theme or the accent color. Read DarkMode for the result.
 	SystemThemeChanged SystemEvent = iota + 1
 
@@ -56,7 +56,7 @@ func (e SystemEvent) String() string {
 	return "SystemEvent(" + strconv.Itoa(int(e)) + ")"
 }
 
-// DarkMode reports whether Windows apps are set to the dark theme, the setting
+// DarkMode reports whether apps are set to the dark theme, the setting
 // a window should follow. It is false where there is no such setting. Read it
 // again after SystemThemeChanged.
 func DarkMode() bool { return darkMode() }
