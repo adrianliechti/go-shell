@@ -82,9 +82,6 @@ type shellWindow struct {
 	transparent bool
 	deferred    bool // opened Hidden: the web view is switched off until the first Show
 
-	// lifecycle runs the page and console callbacks in order, off the main thread.
-	lifecycle callbacks
-
 	// external is set for a window opened with WindowOptions.External.
 	external *externalState
 
@@ -97,7 +94,7 @@ type shellWindow struct {
 
 // newWebView creates a web view window, cloaked until its page has painted,
 // with the shell's window procedure, page bridge and policies installed.
-func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
+func (a *winApp) newWebView(spec windowSpec) (*shellWindow, error) {
 	// go-webview2 shows and focuses its window during construction.
 	unhook := cloakNextWindow(spec.noActivate || spec.hidden)
 
@@ -200,7 +197,12 @@ func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
 	var stopNavigation func()
 
 	if sw.external != nil {
-		stopNavigation, err = installNavigationPolicyAllowing(w, sw.external.allow, dispatch)
+		stopNavigation, err = installNavigationPolicyAllowing(w, sw.external.allow, dispatch, func(raw string) {
+			// Never hand arbitrary protocol handlers to an embedded site.
+			if u, err := validateExternalURL(raw); err == nil {
+				openExternalURL(u.String())
+			}
+		})
 	} else {
 		stopNavigation, err = installNavigationPolicy(w, a.base, dispatch)
 	}
@@ -210,7 +212,7 @@ func (a *winApp) newWebView(spec resolvedSpec) (*shellWindow, error) {
 	}
 	sw.cleanup = append(sw.cleanup, stopNavigation)
 
-	stopPermissions, err := installPermissionPolicy(w, a.base, spec.microphone && !spec.external)
+	stopPermissions, err := installPermissionPolicy(w, a.base, spec.microphone)
 	if err != nil {
 		return fail(fmt.Errorf("shell: configure Windows permissions: %w", err))
 	}
@@ -247,20 +249,12 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 
 	w, hwnd := sw.view, sw.hwnd
 
-	if onPage, onConsole := hooks.pageHandlers(a.opts); onPage != nil || onConsole != nil {
-		var page func(PageEvent)
-
-		var console func(ConsoleMessage)
-
-		if onPage != nil {
-			page = func(e PageEvent) { sw.lifecycle.post(func() { onPage(e) }) }
-		}
-
-		if onConsole != nil {
-			console = boundedConsole(sw.lifecycle.post, onConsole)
-		}
-
-		stop, err := installLifecycle(w, page, console)
+	if hooks == nil {
+		hooks = &windowHooks{}
+	}
+	hooks.preparePageHandlers(a.opts)
+	if hooks.onPage != nil || hooks.onConsole != nil {
+		stop, err := installLifecycle(w, hooks.onPage, hooks.onConsole)
 		if err != nil {
 			sw.close()
 			return nil, fmt.Errorf("shell: configure Windows page events: %w", err)
@@ -329,7 +323,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		sw.cleanup = append(sw.cleanup, f.destroy)
 	}
 
-	sw.auxiliary = hooks != nil && hooks.auxiliary
+	sw.auxiliary = hooks.auxiliary
 	sw.keepInWorkArea = spec.keepInWorkArea
 	sw.workAreaInsets = spec.workAreaInsets
 

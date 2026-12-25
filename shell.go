@@ -214,33 +214,19 @@ func Run(opts Options) error {
 		return errors.New("shell: Hidden requires Tray")
 	}
 
-	if opts.OnDisplaysChanged != nil && !windowHandles {
-		return errors.ErrUnsupported
-	}
-
-	if opts.OnSystemEvent != nil && !windowHandles {
-		return errors.ErrUnsupported
-	}
-
-	if (opts.OnPageEvent != nil || opts.OnConsole != nil) && !windowHandles {
+	if !windowHandles && (opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
+		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "" ||
+		opts.SingleInstance != "" || opts.OnSecondInstance != nil) {
 		return errors.ErrUnsupported
 	}
 
 	if opts.AppUserModelID != "" {
-		if !windowHandles {
-			return errors.ErrUnsupported
-		}
-
 		if err := validateAppUserModelID(opts.AppUserModelID); err != nil {
 			return err
 		}
 	}
 
 	if opts.SingleInstance != "" || opts.OnSecondInstance != nil {
-		if !windowHandles {
-			return errors.ErrUnsupported
-		}
-
 		if opts.SingleInstance == "" {
 			return errors.New("shell: OnSecondInstance needs SingleInstance")
 		}
@@ -521,7 +507,12 @@ func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 		handle.external = true
 	}
 
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange, onPage: opts.OnPageEvent, onConsole: opts.OnConsole, window: handle, spec: spec}
+	w := &windowHooks{
+		renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs,
+		auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange,
+		onPage: opts.OnPageEvent, onConsole: opts.OnConsole,
+		window: handle, spec: spec,
+	}
 	if w.renderer != nil {
 		if err := w.renderer.claim(); err != nil {
 			return err
@@ -558,7 +549,9 @@ type windowHooks struct {
 }
 
 func (w *windowHooks) empty() bool {
-	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil && w.onFocus == nil && w.onPage == nil && w.onConsole == nil && w.window == nil && !w.hideOnClose && w.spec == windowSpec{})
+	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil &&
+		w.onFocus == nil && w.onPage == nil && w.onConsole == nil &&
+		w.window == nil && !w.hideOnClose && w.spec == windowSpec{})
 }
 
 // pageHandlers are the callbacks for the page of a window: its own, or the

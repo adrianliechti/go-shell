@@ -1,7 +1,5 @@
 package shell
 
-import "errors"
-
 // Point is a position in screen pixels, in the space of Rect.
 type Point struct {
 	X, Y int
@@ -26,28 +24,16 @@ type Display struct {
 // called from any goroutine, also before Run. Windows only: elsewhere it
 // returns errors.ErrUnsupported.
 func Displays() ([]Display, error) {
-	if !windowHandles {
-		return nil, errors.ErrUnsupported
-	}
-
 	return listDisplays()
 }
 
 // CursorPosition is the pointer's position on the screen.
 func CursorPosition() (Point, error) {
-	if !windowHandles {
-		return Point{}, errors.ErrUnsupported
-	}
-
 	return cursorPoint()
 }
 
 // DisplayAt is the display that holds p, or the one nearest to it when p lies
 // on none.
 func DisplayAt(p Point) (Display, error) {
-	if !windowHandles {
-		return Display{}, errors.ErrUnsupported
-	}
-
 	return displayAt(p)
 }

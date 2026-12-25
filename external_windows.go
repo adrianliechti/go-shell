@@ -41,7 +41,7 @@ func (e *externalState) allow(rawURL string, popup bool) bool {
 // get one of their own: cookies are not scoped by port, so in the app's profile
 // the session cookie of the app's loopback server would be sent to every other
 // local web app too.
-func (a *winApp) profilePath(spec resolvedSpec) string {
+func (a *winApp) profilePath(spec windowSpec) string {
 	if !spec.external {
 		return a.dataPath
 	}

@@ -2,7 +2,6 @@ package shell
 
 import (
 	"fmt"
-	"sync/atomic"
 	"unsafe"
 
 	webview2 "github.com/jchv/go-webview2"
@@ -213,24 +212,6 @@ func subscribeProtocolEvent(core *comObject, method string, onEvent func(params 
 		receiver.call(receiverRemoveEvent, uintptr(token))
 		receiver.call(comRelease)
 	}, nil
-}
-
-// boundedConsole hands console messages to post, but no more than the app has
-// room for: past maxPendingConsole waiting messages a page's flood is dropped.
-func boundedConsole(post func(func()), fn func(ConsoleMessage)) func(ConsoleMessage) {
-	var pending atomic.Int32
-
-	return func(m ConsoleMessage) {
-		if pending.Add(1) > maxPendingConsole {
-			pending.Add(-1)
-			return
-		}
-
-		post(func() {
-			defer pending.Add(-1)
-			fn(m)
-		})
-	}
 }
 
 // takeString reads a string WebView2 allocated and frees it.

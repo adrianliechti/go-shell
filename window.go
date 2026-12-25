@@ -297,6 +297,7 @@ func (c *callbacks) drain() {
 		}
 
 		fn := c.queue[0]
+		c.queue[0] = nil // release captured values even when the queue stays idle
 		c.queue = c.queue[1:]
 		c.mu.Unlock()
 

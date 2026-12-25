@@ -53,18 +53,18 @@ func webViewCore(w webview2.WebView) (*comObject, error) {
 // Only top-level navigation is intercepted, leaving embedded content alone.
 // Its work runs through dispatch, after the event returns.
 func installNavigationPolicy(w webview2.WebView, base *url.URL, dispatch func(func())) (func(), error) {
-	return installNavigationPolicyAllowing(w, func(rawURL string, _ bool) bool { return isAppNavigation(base, rawURL) }, dispatch)
+	return installNavigationPolicyAllowing(w, func(rawURL string, _ bool) bool { return isAppNavigation(base, rawURL) }, dispatch, openExternalURL)
 }
 
 // installNavigationPolicyAllowing keeps the navigations allow accepts in the
 // web view and sends the rest to the default browser. allow also sees whether a
 // popup asks.
-func installNavigationPolicyAllowing(w webview2.WebView, allow func(rawURL string, popup bool) bool, dispatch func(func())) (func(), error) {
+func installNavigationPolicyAllowing(w webview2.WebView, allow func(rawURL string, popup bool) bool, dispatch func(func()), openExternal func(string)) (func(), error) {
 	core, err := webViewCore(w)
 	if err != nil {
 		return nil, err
 	}
-	stop, err := subscribeNavigationAllowing(core, allow, dispatch, w.Navigate, openExternalURL)
+	stop, err := subscribeNavigationAllowing(core, allow, dispatch, w.Navigate, openExternal)
 	if err != nil {
 		core.call(comRelease)
 		return nil, err

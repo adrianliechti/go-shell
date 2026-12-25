@@ -3,7 +3,9 @@ package shell
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // accelerator is a keyboard shortcut as an app writes it: "Alt+Space",
@@ -106,21 +108,10 @@ func canonicalKey(name string) (string, bool) {
 		return strings.ToUpper(name), true
 	}
 
-	if len(name) >= 2 && name[0] == 'f' {
-		n := 0
-		for _, c := range name[1:] {
-			if c < '0' || c > '9' {
-				return "", false
-			}
-
-			n = n*10 + int(c-'0')
-		}
-
-		if n >= 1 && n <= 24 && name[1] != '0' {
+	if len(name) >= 2 && name[0] == 'f' && name[1] != '0' {
+		if n, err := strconv.ParseUint(name[1:], 10, 8); err == nil && n >= 1 && n <= 24 {
 			return "F" + name[1:], true
 		}
-
-		return "", false
 	}
 
 	for canonical, aliases := range acceleratorKeys {
@@ -137,7 +128,7 @@ func canonicalKey(name string) (string, bool) {
 // Hotkey is a global keyboard shortcut registered with RegisterHotkey.
 type Hotkey struct {
 	text string
-	id   int
+	id   atomic.Int32
 }
 
 // RegisterHotkey makes a shortcut work in every app, also while none of the
@@ -173,19 +164,21 @@ func RegisterHotkey(shortcut string, fn func()) (*Hotkey, error) {
 		return nil, err
 	}
 
-	return &Hotkey{text: shortcut, id: id}, nil
+	h := &Hotkey{text: shortcut}
+	h.id.Store(int32(id))
+	return h, nil
 }
 
 // Unregister gives the shortcut back. Unregistering twice does nothing.
 func (h *Hotkey) Unregister() error {
-	if h == nil || h.id == 0 {
+	if h == nil {
 		return nil
 	}
 
-	id := h.id
-	h.id = 0
-
-	return unregisterHotkey(id)
+	if id := h.id.Swap(0); id != 0 {
+		return unregisterHotkey(int(id))
+	}
+	return nil
 }
 
 // String is the shortcut as it was registered.

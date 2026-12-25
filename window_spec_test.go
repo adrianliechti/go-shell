@@ -65,7 +65,7 @@ func TestResolveSpecLaysTheWindowOverTheApp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := (resolvedSpec{title: "App", width: 1280, height: 800, minWidth: 640, minHeight: 480}); got != want {
+	if want := (windowSpec{title: "App", width: 1280, height: 800, minWidth: 640, minHeight: 480}); got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
 
@@ -74,7 +74,7 @@ func TestResolveSpecLaysTheWindowOverTheApp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := resolvedSpec{title: "Own", width: 400, height: 300, minWidth: 200, minHeight: 480, maxWidth: 900, maxHeight: 700, fixed: true, sized: true}
+	want := windowSpec{title: "Own", width: 400, height: 300, minWidth: 200, minHeight: 480, maxWidth: 900, maxHeight: 700, fixed: true, sized: true}
 	if got != want {
 		t.Fatalf("overrides = %+v, want %+v (an unset axis keeps the app's)", got, want)
 	}
@@ -148,5 +148,31 @@ func TestHooksWithOnlyASpecAreNotEmpty(t *testing.T) {
 	var none *windowHooks
 	if none.windowSpec() != (windowSpec{}) {
 		t.Fatal("a window without hooks must use the app's defaults")
+	}
+}
+
+func TestWindowAddressPreservesEscapesAndDoesNotLeakTheToken(t *testing.T) {
+	const start = "http://127.0.0.1:8000/?shell_token=abc"
+	w := &windowHooks{spec: windowSpec{path: "/a%20b/c%2Fd"}}
+	got, err := windowAddress(start, map[string]string{"tab": "a b"}, w)
+	if err != nil || got != "http://127.0.0.1:8000/a%20b/c%2Fd?shell_token=abc&tab=a+b" {
+		t.Fatalf("window address = %q, %v", got, err)
+	}
+	got, err = windowAddress(start, nil, &windowHooks{spec: windowSpec{external: true}})
+	if err != nil || got != "" {
+		t.Fatalf("external window received %q, %v", got, err)
+	}
+}
+
+func TestResolveSpecValidatesInheritedLimitsAndPermissions(t *testing.T) {
+	app := Options{MinWidth: 500, MinHeight: 400, Microphone: true}
+	for _, spec := range []windowSpec{{maxWidth: 400}, {maxHeight: 200}} {
+		if _, err := resolveSpec(app, spec); err == nil {
+			t.Errorf("accepted conflicting size limits for %+v", spec)
+		}
+	}
+	spec, err := resolveSpec(app, windowSpec{external: true})
+	if err != nil || spec.microphone {
+		t.Fatalf("external window got %+v, %v", spec, err)
 	}
 }

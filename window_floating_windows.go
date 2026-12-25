@@ -45,7 +45,7 @@ func windowLongPtr(hwnd, index uintptr) uintptr {
 // makeFloating turns a freshly created web view window into the kind the
 // options ask for. The window is cloaked, so the user sees none of the steps.
 // foreground is the window that had the focus before this one was created.
-func (a *winApp) makeFloating(sw *shellWindow, spec resolvedSpec, foreground uintptr) error {
+func (a *winApp) makeFloating(sw *shellWindow, spec windowSpec, foreground uintptr) error {
 	hwnd := sw.hwnd
 
 	sw.floating = true

@@ -115,17 +115,17 @@ func TestExternalWindowsGetAProfileOfTheirOwn(t *testing.T) {
 	a := &winApp{dataPath: `C:\Cache\App`}
 	a.opts.Title = "App"
 
-	if got := a.profilePath(resolvedSpec{}); got != `C:\Cache\App` {
+	if got := a.profilePath(windowSpec{}); got != `C:\Cache\App` {
 		t.Errorf("profile of an ordinary window = %q", got)
 	}
 
-	external := a.profilePath(resolvedSpec{external: true})
+	external := a.profilePath(windowSpec{external: true})
 	if external == a.dataPath || external == "" {
 		t.Errorf("profile of an external window = %q: it must differ from the app's %q", external, a.dataPath)
 	}
 
 	a.dataPath = ""
-	if got := a.profilePath(resolvedSpec{external: true}); got == "" {
+	if got := a.profilePath(windowSpec{external: true}); got == "" {
 		t.Error("with no cache directory an external window fell back to the default profile, shared with the app")
 	}
 }

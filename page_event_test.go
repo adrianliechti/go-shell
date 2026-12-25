@@ -200,3 +200,24 @@ func TestPageOptionsAreUnsupportedWithoutWindowHandles(t *testing.T) {
 		}
 	}
 }
+
+func TestPageCallbacksHideBootstrapCredentialsAndIgnoreStatusPages(t *testing.T) {
+	events := make(chan PageEvent, 2)
+	console := make(chan ConsoleMessage, 1)
+	w := &windowHooks{}
+	w.preparePageHandlers(Options{
+		OnPageEvent: func(e PageEvent) { events <- e },
+		OnConsole:   func(m ConsoleMessage) { console <- m },
+	})
+	const raw = "http://127.0.0.1/app?shell_token=private&tab=1"
+	const want = "http://127.0.0.1/app?tab=1"
+	w.onPage(PageEvent{Kind: PageLoaded, URL: "about:blank"})
+	w.onPage(PageEvent{Kind: PageLoadFailed, URL: raw})
+	w.onConsole(ConsoleMessage{Text: "message", Source: raw})
+	if e := <-events; e.URL != want || e.Kind != PageLoadFailed {
+		t.Errorf("got page event %+v", e)
+	}
+	if m := <-console; m.Source != want {
+		t.Errorf("got source %q", m.Source)
+	}
+}

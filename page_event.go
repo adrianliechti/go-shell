@@ -3,7 +3,9 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -246,7 +248,7 @@ func consoleLevel(t string) ConsoleLevel {
 		return ConsoleDebug
 	case "info":
 		return ConsoleInfo
-	case "warning":
+	case "warning", "warn":
 		return ConsoleWarning
 	case "error", "assert":
 		return ConsoleError
@@ -275,4 +277,61 @@ func pageEventForProcessFailure(kind int, url string) (PageEvent, bool) {
 	}
 
 	return PageEvent{Kind: PageCrashed, URL: url, Detail: detail}, true
+}
+
+// preparePageHandlers serializes page and console events for each window.
+// Platforms call these wrappers on the UI thread before returning to the web view.
+func (w *windowHooks) preparePageHandlers(app Options) {
+	page, console := w.pageHandlers(app)
+	if page != nil {
+		w.onPage = func(event PageEvent) {
+			if !isPageURL(event.URL) {
+				return
+			}
+			event.URL = publicPageURL(event.URL)
+			w.events.post(func() { page(event) })
+		}
+	}
+	if console != nil {
+		w.onConsole = boundedConsole(w.events.post, console)
+	}
+}
+
+// The first request to a Handler can fail before the server removes its
+// per-run token. Do not include that credential in diagnostics.
+func publicPageURL(raw string) string {
+	if !strings.Contains(raw, tokenParam) {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	if !q.Has(tokenParam) {
+		return raw
+	}
+	q.Del(tokenParam)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// boundedConsole hands console messages to post, but no more than the app has
+// room for: past maxPendingConsole waiting messages a page's flood is dropped.
+func boundedConsole(post func(func()), fn func(ConsoleMessage)) func(ConsoleMessage) {
+	var pending atomic.Int32
+
+	return func(m ConsoleMessage) {
+		if pending.Add(1) > maxPendingConsole {
+			pending.Add(-1)
+			return
+		}
+
+		m.Text = truncateText(m.Text)
+		m.Source = truncateText(publicPageURL(m.Source))
+		post(func() {
+			defer pending.Add(-1)
+			fn(m)
+		})
+	}
 }
