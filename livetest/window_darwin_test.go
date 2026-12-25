@@ -4,6 +4,7 @@ package livetest
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -44,8 +45,17 @@ func TestMain(m *testing.M) {
 	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 36, 36))); err != nil {
 		panic(err)
 	}
-	if os.Getenv("GO_SHELL_CLICK_TEST") == "1" {
-		if err := clickOnlyApp(icon.Bytes()); err != nil {
+	if mode := os.Getenv("GO_SHELL_LIVE_APP"); mode != "" {
+		var err error
+		switch mode {
+		case "click":
+			err = clickOnlyApp(icon.Bytes())
+		case "panel":
+			err = panelApp()
+		default:
+			err = errors.New("unexpected live test mode")
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -297,12 +307,60 @@ func TestTrayCommands(t *testing.T) {
 	}
 }
 
-func TestClickOnlyTray(t *testing.T) {
-	child := exec.CommandContext(t.Context(), os.Args[0])
-	child.Env = append(os.Environ(), "GO_SHELL_CLICK_TEST=1")
+func runTestApp(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0])
+	child.Env = append(os.Environ(), "GO_SHELL_LIVE_APP="+mode)
 	if out, err := child.CombinedOutput(); err != nil {
-		t.Fatalf("tray click: %v %s", err, out)
+		t.Fatalf("%s app: %v (%v) %s", mode, err, ctx.Err(), out)
 	}
+}
+
+func TestClickOnlyTray(t *testing.T) { runTestApp(t, "click") }
+
+func TestLastPassivePanelClosesApp(t *testing.T) { runTestApp(t, "panel") }
+
+// With no tray, the last panel must keep Run alive and then let it finish,
+// even though AppKit normally ignores panels when counting document windows.
+func panelApp() error {
+	result := make(chan error, 1)
+	ready := make(chan struct{})
+	loaded := sync.OnceFunc(func() { close(ready) })
+	go func() {
+		<-ready
+		panel, err := shell.CreateWindow(shell.WindowOptions{
+			NoActivate: true, SkipTaskbar: true, Frameless: true, Width: 30, Height: 30,
+		})
+		if err == nil {
+			closeInitialWindow()
+			if !panel.Visible() {
+				err = errors.New("closing the initial window also closed the panel")
+			} else {
+				err = panel.Close()
+			}
+		}
+		result <- err
+		if err != nil {
+			shell.Quit()
+		}
+	}()
+	err := shell.Run(shell.Options{
+		Title: "go-shell panel test", Width: 320, Height: 180,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "<!doctype html><title>go-shell live tests</title>")
+		}),
+		OnPageEvent: func(e shell.PageEvent) {
+			if e.Kind == shell.PageLoaded {
+				loaded()
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return <-result
 }
 
 // Exercise an initial window with app-level page events and a click-only

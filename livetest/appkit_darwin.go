@@ -20,6 +20,12 @@ static void postNotifications(void) {
     });
 }
 
+static void closeInitialWindow(void) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [ShellCurrentApp().windows.firstObject.window close];
+    });
+}
+
 static void userClose(uintptr_t handle) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSWindow *window = (__bridge NSWindow *)(void *)handle;
@@ -101,3 +107,5 @@ func trayAction(click bool) int { return int(C.trayAction(C.bool(click))) }
 func focusNotifications(handle uintptr) { C.focusNotifications(C.uintptr_t(handle)) }
 
 func badgeOwnedBy(handle uintptr) bool { return bool(C.badgeOwnedBy(C.uintptr_t(handle))) }
+
+func closeInitialWindow() { C.closeInitialWindow() }
