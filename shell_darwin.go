@@ -3,22 +3,12 @@ package shell
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers
-#include <stdbool.h>
-#include <stdlib.h>
-#include <stdint.h>
-
-void ShellRun(const char *url, const char *title, int width, int height, int minWidth, int minHeight, int debug, int microphone, int titleBarOverlay, int titleBarHeight, const char *shellEnvironment, const char *fileMenu, uintptr_t shutdownContext, uintptr_t windowContext, const char *trayURL, const void *trayIcon, int trayIconLength, const char *trayTooltip, int trayWidth, int trayHeight, const char *trayEnvironment, int hidden, int zoomCommands, uintptr_t openContext);
-void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
-void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
-void ShellScheduleNewWindows(void);
-void ShellContextMenu(const char *items, uintptr_t ctx);
-int ShellOpenWindow(const char *url, uintptr_t windowContext, bool auxiliary);
-int ShellShowWindow(const char *url);
-void ShellQuit(void);
+#include "shell_darwin.h"
 */
 import "C"
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"runtime/cgo"
@@ -27,135 +17,104 @@ import (
 	"unsafe"
 )
 
-type windowRequest struct {
-	address string
-	show    bool         // bring an open window to the front instead
-	hooks   *windowHooks // the window's renderer and close callback
-	result  chan error
+type mainRequest struct {
+	run    func() error
+	result chan error
 }
 
-// AppKit processes pending requests on the main thread. Shutdown takes any
-// that are still queued so callers can finish even after the event loop stops.
-var windowQueue struct {
+// The queue belongs to AppKit. Closing it on shutdown unblocks every caller
+// even when the event loop stops before the next dispatch.
+var mainQueue struct {
 	sync.Mutex
-	startURL string
-	pending  []windowRequest
+	open    bool
+	pending []mainRequest
+}
+
+// macApp belongs to the AppKit thread for the duration of Run.
+type macApp struct {
+	opts          Options
+	hotkeys       macHotkeys
+	displayEvents callbacks
+	systemEvents  callbacks
+	trayEvents    callbacks
+}
+
+var darwinApp *macApp
+
+//export shellDidFinishLaunching
+func shellDidFinishLaunching() {
+	darwinApp.opts.single.ready()
+}
+
+// cStrings owns the temporary C strings in an options struct. AppKit copies
+// any values it needs to retain before the call returns.
+type cStrings []*C.char
+
+func (s *cStrings) add(value string) *C.char {
+	p := C.CString(value)
+	*s = append(*s, p)
+	return p
+}
+
+func (s *cStrings) free() {
+	for _, p := range *s {
+		C.free(unsafe.Pointer(p))
+	}
 }
 
 func run(opts Options) error {
-	url := C.CString(opts.URL)
-	defer C.free(unsafe.Pointer(url))
+	darwinApp = &macApp{opts: opts}
+	defer func() { darwinApp = nil }()
+	defer darwinApp.hotkeys.close()
 
-	title := C.CString(opts.Title)
-	defer C.free(unsafe.Pointer(title))
-
-	debug := C.int(0)
-
-	if opts.Debug {
-		debug = 1
-	}
-	microphone := C.int(0)
-	if opts.Microphone {
-		microphone = 1
-	}
-	overlay := C.int(0)
-	if opts.TitleBar.Overlay {
-		overlay = 1
-	}
-
-	menuJSON, err := json.Marshal(opts.FileMenu)
+	menu, err := json.Marshal(opts.FileMenu)
 	if err != nil {
 		return err
 	}
-	menu := C.CString(string(menuJSON))
-	defer C.free(unsafe.Pointer(menu))
-
-	environment := C.CString(shellEnvironmentScript("macos", opts.TitleBar.Overlay))
-	defer C.free(unsafe.Pointer(environment))
-
-	var shutdownHandle cgo.Handle
+	var str cStrings
+	defer str.free()
+	config := C.ShellAppOptions{
+		url: str.add(opts.URL), title: str.add(opts.Title), fileMenu: str.add(string(menu)),
+		environment:    str.add(shellEnvironmentScript("macos", opts.TitleBar.Overlay)),
+		titleBarHeight: C.int(opts.TitleBar.Height),
+		debug:          C.bool(opts.Debug), hidden: C.bool(opts.Hidden),
+		zoomCommands: C.bool(opts.ZoomCommands), microphone: C.bool(opts.Microphone),
+		systemEvents: C.bool(opts.OnSystemEvent != nil),
+	}
 	if opts.shutdown != nil {
-		shutdownHandle = cgo.NewHandle(opts.shutdown)
-		defer shutdownHandle.Delete()
+		handle := cgo.NewHandle(opts.shutdown)
+		defer handle.Delete()
+		config.shutdownContext = C.uintptr_t(handle)
 	}
-
-	windowQueue.Lock()
-	windowQueue.startURL = opts.URL
-	windowQueue.Unlock()
-	defer shellDrainWindowRequests(1)
-
-	var (
-		trayURL, trayTooltip, trayEnvironment *C.char
-		trayIcon                              unsafe.Pointer
-		trayWidth, trayHeight                 int
-	)
-	if opts.Tray != nil {
-		trayURL = C.CString(opts.trayURL)
-		defer C.free(unsafe.Pointer(trayURL))
-
-		tooltip := opts.Tray.Tooltip
-		if tooltip == "" {
-			tooltip = opts.Title
-		}
-		trayTooltip = C.CString(tooltip)
-		defer C.free(unsafe.Pointer(trayTooltip))
-
-		// The panel's page has no title bar to draw into.
-		trayEnvironment = C.CString(shellEnvironmentScript("macos", false))
-		defer C.free(unsafe.Pointer(trayEnvironment))
-
-		trayIcon = C.CBytes(opts.Tray.Icon)
-		defer C.free(trayIcon)
-
-		trayWidth, trayHeight = opts.Tray.Width, opts.Tray.Height
-	}
-	hidden := C.int(0)
-	if opts.Hidden {
-		hidden = 1
-	}
-	zoomCommands := C.int(0)
-	if opts.ZoomCommands {
-		zoomCommands = 1
-	}
-
-	// The initial window's hooks go with it; Run releases the renderer of a
-	// window that did not open.
-	var hooks C.uintptr_t
-	if !opts.Hidden {
-		hooks = windowHandle(&windowHooks{renderer: opts.Renderer, onClose: opts.OnClose})
-	}
-	var openHandle cgo.Handle
 	if opts.OnOpenURLs != nil {
-		openHandle = cgo.NewHandle(opts.OnOpenURLs)
-		defer openHandle.Delete()
+		handle := cgo.NewHandle(opts.OnOpenURLs)
+		defer handle.Delete()
+		config.openContext = C.uintptr_t(handle)
+	}
+	if t := opts.Tray; t != nil {
+		config.trayURL = str.add(opts.trayURL)
+		config.trayTooltip = str.add(cmp.Or(t.Tooltip, opts.Title))
+		config.trayEnvironment = str.add(shellEnvironmentScript("macos", false))
+		config.trayIcon = C.CBytes(t.Icon)
+		defer C.free(config.trayIcon)
+		config.trayIconLength = C.size_t(len(t.Icon))
+		config.trayWidth, config.trayHeight = C.int(t.Width), C.int(t.Height)
+		config.trayClick = C.bool(t.OnClick != nil)
+		items, err := json.Marshal(t.Menu)
+		if err != nil {
+			return err
+		}
+		config.trayMenu = str.add(string(items))
 	}
 
-	C.ShellRun(
-		url,
-		title,
-		C.int(opts.Width),
-		C.int(opts.Height),
-		C.int(opts.MinWidth),
-		C.int(opts.MinHeight),
-		debug,
-		microphone,
-		overlay,
-		C.int(opts.TitleBar.Height),
-		environment,
-		menu,
-		C.uintptr_t(shutdownHandle),
-		hooks,
-		trayURL,
-		trayIcon,
-		C.int(len(opts.Tray.icon())),
-		trayTooltip,
-		C.int(trayWidth),
-		C.int(trayHeight),
-		trayEnvironment,
-		hidden,
-		zoomCommands,
-		C.uintptr_t(openHandle),
-	)
+	mainQueue.Lock()
+	mainQueue.open = true
+	mainQueue.Unlock()
+	defer shellDrainMain(1)
+
+	if !C.ShellRun(&config) {
+		return errors.New("shell: could not start the macOS app")
+	}
 	return nil
 }
 
@@ -172,92 +131,53 @@ func shellOpenURLs(app, window C.uintptr_t, data *C.char) {
 	hooks.openURLs(cgo.Handle(app).Value().(func([]string)), urls)
 }
 
-func newWindow(params map[string]string, hooks *windowHooks) error {
-	result, err := enqueueWindow(params, false, hooks)
-	if err != nil {
-		return err
-	}
-	return <-result
-}
-
-func showWindow(params map[string]string) error {
-	result, err := enqueueWindow(params, true, nil)
-	if err != nil {
-		return err
-	}
-	return <-result
+func requestWindow(hooks *windowHooks, show bool) error {
+	return runOnMain(func() error { return openWindow(hooks, show) })
 }
 
 func quit() {
 	C.ShellQuit()
 }
 
-func enqueueWindow(params map[string]string, show bool, hooks *windowHooks) (<-chan error, error) {
-	windowQueue.Lock()
-	defer windowQueue.Unlock()
-	if windowQueue.startURL == "" {
+func runOnMain(fn func() error) error {
+	result, err := enqueueMain(fn)
+	if err != nil {
+		return err
+	}
+	return <-result
+}
+
+func enqueueMain(fn func() error) (<-chan error, error) {
+	mainQueue.Lock()
+	defer mainQueue.Unlock()
+	if !mainQueue.open {
 		return nil, errWindowNotRunning
 	}
-
-	address, err := windowURL(windowQueue.startURL, params)
-	if err != nil {
-		return nil, err
-	}
-
 	result := make(chan error, 1)
-	windowQueue.pending = append(windowQueue.pending, windowRequest{address: address, show: show, hooks: hooks, result: result})
-	if len(windowQueue.pending) == 1 {
-		C.ShellScheduleNewWindows()
+	mainQueue.pending = append(mainQueue.pending, mainRequest{run: fn, result: result})
+	if len(mainQueue.pending) == 1 {
+		C.ShellScheduleMain()
 	}
 	return result, nil
 }
 
-//export shellDrainWindowRequests
-func shellDrainWindowRequests(stopping C.int) {
-	windowQueue.Lock()
+//export shellDrainMain
+func shellDrainMain(stopping C.int) {
+	mainQueue.Lock()
 	if stopping != 0 {
-		windowQueue.startURL = ""
+		mainQueue.open = false
 	}
-	requests := windowQueue.pending
-	windowQueue.pending = nil
-	windowQueue.Unlock()
+	requests := mainQueue.pending
+	mainQueue.pending = nil
+	mainQueue.Unlock()
 
-	for _, request := range requests {
+	for _, r := range requests {
 		if stopping != 0 {
-			request.result <- errWindowNotRunning
-			continue
-		}
-		request.result <- openWindow(request.address, request.show, request.hooks)
-	}
-}
-
-func openWindow(address string, show bool, hooks *windowHooks) error {
-	u := C.CString(address)
-	defer C.free(unsafe.Pointer(u))
-	var ok C.int
-	if show {
-		ok = C.ShellShowWindow(u)
-	} else {
-		// The window owns the handle from here; it deletes it as it closes.
-		handle := windowHandle(hooks)
-		ok = C.ShellOpenWindow(u, handle, C.bool(hooks != nil && hooks.auxiliary))
-		if ok == 0 && handle != 0 {
-			cgo.Handle(handle).Delete()
+			r.result <- errWindowNotRunning
+		} else {
+			r.result <- r.run()
 		}
 	}
-	if ok == 0 {
-		return errors.New("shell: could not open window")
-	}
-	return nil
-}
-
-// windowHandle passes a window's hooks to AppKit: 0 for none.
-// shellWindowClosed deletes it.
-func windowHandle(hooks *windowHooks) C.uintptr_t {
-	if hooks.empty() {
-		return 0
-	}
-	return C.uintptr_t(cgo.NewHandle(hooks))
 }
 
 //export shellWindowClosed
@@ -343,4 +263,38 @@ func shellPickedPath(path *C.char, ctx C.uintptr_t) {
 //export shellMessageDone
 func shellMessageDone(ok C.bool, ctx C.uintptr_t) {
 	cgo.Handle(ctx).Value().(chan bool) <- bool(ok)
+}
+
+//export shellDisplaysChanged
+func shellDisplaysChanged() {
+	if fn := darwinApp.opts.OnDisplaysChanged; fn != nil {
+		darwinApp.displayEvents.post(fn)
+	}
+}
+
+func setTrayMenu(items []MenuItem) error {
+	data, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	return runOnMain(func() error {
+		if err := darwinApp.opts.Tray.checkMenuReceiver(items); err != nil {
+			return err
+		}
+		menu := C.CString(string(data))
+		defer C.free(unsafe.Pointer(menu))
+		C.ShellSetTrayMenu(menu)
+		return nil
+	})
+}
+
+//export shellTrayEvent
+func shellTrayEvent(value *C.char) {
+	tray := darwinApp.opts.Tray
+	if value == nil {
+		darwinApp.trayEvents.post(tray.OnClick)
+	} else if fn := tray.OnMenuCommand; fn != nil {
+		command := C.GoString(value)
+		darwinApp.trayEvents.post(func() { fn(command) })
+	}
 }

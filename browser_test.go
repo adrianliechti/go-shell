@@ -38,10 +38,7 @@ func TestBrowserURLs(t *testing.T) {
 		t.Errorf("first window got %q", got)
 	}
 	var other []string
-	hooks := &windowHooks{onOpenURLs: func(urls []string) { other = append(other, urls...) }}
-	if hooks.empty() {
-		t.Fatal("the only hook was discarded")
-	}
+	hooks := &windowHooks{WindowOptions: WindowOptions{OnOpenURLs: func(urls []string) { other = append(other, urls...) }}}
 	hooks.openURLs(app, good[:2])
 	if !slices.Equal(other, good[:2]) || !slices.Equal(got, good) {
 		t.Errorf("other window got %q, app got %q", other, got)

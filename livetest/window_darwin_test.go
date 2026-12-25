@@ -1,0 +1,493 @@
+//go:build darwin && shell_live
+
+package livetest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	shell "github.com/adrianliechti/go-shell"
+)
+
+var (
+	trayCommands   = make(chan string, 8)
+	systemEvents   = make(chan shell.SystemEvent, 64)
+	displayChanges = make(chan struct{}, 64)
+	settings       = make(chan string, 1)
+	secondLaunch   = make(chan []string, 1)
+	instanceName   = fmt.Sprintf("go-shell.livetest.%d", os.Getpid())
+)
+
+// Run the real AppKit loop on the process's main thread. A hidden tray app
+// keeps it alive between tests and provides a bootstrapped loopback session.
+func TestMain(m *testing.M) {
+	if id := os.Getenv("GO_SHELL_SECOND_LAUNCH"); id != "" {
+		err := shell.Run(shell.Options{Title: "Second", URL: "http://127.0.0.1:1", SingleInstance: id})
+		if err != shell.ErrAlreadyRunning {
+			fmt.Fprintln(os.Stderr, "second launch:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 36, 36))); err != nil {
+		panic(err)
+	}
+	if mode := os.Getenv("GO_SHELL_LIVE_APP"); mode != "" {
+		var err error
+		switch mode {
+		case "click":
+			err = clickOnlyApp(icon.Bytes())
+		case "panel":
+			err = panelApp()
+		default:
+			err = errors.New("unexpected live test mode")
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	ready := make(chan struct{})
+	loaded := sync.OnceFunc(func() { close(ready) })
+	code := make(chan int, 1)
+	go func() {
+		select {
+		case <-ready:
+		case <-time.After(30 * time.Second):
+			fmt.Fprintln(os.Stderr, "WebKit did not load the tray page")
+			os.Exit(1)
+		}
+		code <- m.Run()
+		shell.Quit()
+	}()
+
+	err := shell.Run(shell.Options{
+		Title: "go-shell live tests", Hidden: true,
+		Tray: &shell.TrayOptions{
+			Icon:          icon.Bytes(),
+			Menu:          []shell.MenuItem{{Title: "Initial", Command: "initial"}},
+			OnMenuCommand: func(command string) { trayCommands <- command },
+		},
+		OnPageEvent: appPages.page, OnConsole: appPages.console,
+		OnSystemEvent:     func(e shell.SystemEvent) { systemEvents <- e },
+		OnDisplaysChanged: func() { displayChanges <- struct{}{} },
+		SingleInstance:    instanceName, OnSecondInstance: func(args []string) { secondLaunch <- args },
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if r.URL.Path == "/favicon.ico" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			loaded()
+			if r.URL.Path == "/settings" {
+				settings <- r.URL.RequestURI()
+			}
+			fmt.Fprint(w, `<!doctype html><title>live</title><script>console.info("loaded", location.pathname)</script>`)
+		}),
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Run:", err)
+		os.Exit(1)
+	}
+	os.Exit(<-code)
+}
+
+func TestWindow(t *testing.T) {
+	closed := make(chan struct{})
+	w := create(t, shell.WindowOptions{
+		Title: "Panel", Path: "/settings", Params: map[string]string{"tab": "audio"},
+		Width: 360, Height: 220, Hidden: true, HideOnClose: true,
+		Frameless: true, Transparent: true, AlwaysOnTop: true, NoActivate: true, SkipTaskbar: true,
+		OnClose: func() { close(closed) },
+	})
+	if w.Handle() == 0 || w.Visible() {
+		t.Fatalf("hidden window handle = %x, visible = %t", w.Handle(), w.Visible())
+	}
+	if got := receive(t, settings); got != "/settings?tab=audio" {
+		t.Fatalf("settings request = %s", got)
+	}
+	r := shell.Rect{X: 100, Y: 150, Width: 320, Height: 180}
+	if err := w.SetBounds(r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.Bounds(); err != nil || got != r || w.Visible() {
+		t.Fatalf("hidden bounds = %+v, %v, want %+v", got, err, r)
+	}
+	if err := w.SetInteractiveRegions([]shell.Rect{{Width: 30, Height: 30}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetClickThrough(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ShowInactive(); err != nil || !w.Visible() {
+		t.Fatalf("ShowInactive: %v, visible = %t", err, w.Visible())
+	}
+	if err := w.SetInteractiveRegions(nil); err != nil || !checkPanel(w.Handle()) {
+		t.Fatalf("native panel configuration or click-through failed: %v", err)
+	}
+	if err := w.Hide(); err != nil || w.Visible() {
+		t.Fatalf("Hide: %v, visible = %t", err, w.Visible())
+	}
+	if err := w.Show(); err != nil || !w.Visible() {
+		t.Fatalf("Show: %v, visible = %t", err, w.Visible())
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, closed)
+	if w.Visible() || !errors.Is(w.Show(), shell.ErrWindowClosed) {
+		t.Fatal("closed handle still works")
+	}
+}
+
+func TestSingleInstanceSecondProcess(t *testing.T) {
+	args := []string{"--flag", "with space", "ü漢字"}
+	child := exec.CommandContext(t.Context(), os.Args[0], args...)
+	child.Env = append(os.Environ(), "GO_SHELL_SECOND_LAUNCH="+instanceName)
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("second process: %v %s", err, out)
+	}
+	if got := receive(t, secondLaunch); !slices.Equal(got, args) {
+		t.Fatalf("received %q, want %q", got, args)
+	}
+}
+
+func TestDisplayAndWindowCoordinates(t *testing.T) {
+	p, err := shell.CursorPosition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := shell.DisplayAt(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	displays, err := shell.Displays()
+	if err != nil || !slices.Contains(displays, d) || d.Scale <= 0 {
+		t.Fatalf("display at %+v = %+v, displays = %+v, %v", p, d, displays, err)
+	}
+	w := create(t, shell.WindowOptions{Hidden: true, Width: 320, Height: 180})
+	r := shell.Rect{X: d.WorkArea.X + 30, Y: d.WorkArea.Y + 30, Width: 350, Height: 250}
+	if err := w.SetBounds(r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.Bounds(); err != nil || got != r {
+		t.Fatalf("Bounds = %+v, %v, want %+v", got, err, r)
+	}
+}
+
+func TestNotifications(t *testing.T) {
+	postNotifications()
+	receive(t, displayChanges)
+	for _, want := range []shell.SystemEvent{shell.SystemSuspending, shell.SystemResumed, shell.SessionDisconnected, shell.SessionConnected, shell.SystemThemeChanged} {
+		got := receive(t, systemEvents)
+		// Appearance changes may also be generated by AppKit on launch.
+		for got == shell.SystemThemeChanged && want != got {
+			got = receive(t, systemEvents)
+		}
+		if got != want {
+			t.Fatalf("system event %v, want %v", got, want)
+		}
+	}
+	_ = shell.DarkMode()
+}
+
+func TestUserCloseHidesAndProgrammaticCloseDestroys(t *testing.T) {
+	w := create(t, shell.WindowOptions{HideOnClose: true, Width: 360, Height: 220, NoSavedPlacement: true, NoActivate: true})
+	userClose(w.Handle())
+	if w.Visible() {
+		t.Fatal("user close left the window on screen")
+	}
+	if err := w.Show(); err != nil || !w.Visible() {
+		t.Fatalf("cannot reopen window after user close: %v", err)
+	}
+	if err := w.Close(); err != nil || !errors.Is(w.Show(), shell.ErrWindowClosed) {
+		t.Fatalf("programmatic Close did not destroy the window: %v", err)
+	}
+}
+
+func TestUnresponsivePageRecovers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises the WebKit response timeout")
+	}
+	// Only block this test page's script thread. The native UI and the test
+	// process keep responding and the script finishes on its own.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><script>
+			const until = performance.now() + 10500;
+			while (performance.now() < until) {}
+		</script>`)
+	}))
+	defer server.Close()
+	events := make(chan shell.PageEvent, 8)
+	w := create(t, shell.WindowOptions{
+		External: true, Frameless: true, NoActivate: true, SkipTaskbar: true, Width: 16, Height: 16,
+		OnPageEvent: func(e shell.PageEvent) { events <- e },
+	})
+	if err := w.SetClickThrough(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Navigate(server.URL + "/slow"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kind := range []shell.PageEventKind{shell.PageUnresponsive, shell.PageLoaded} {
+		select {
+		case e := <-events:
+			if e.Kind != kind || e.URL != server.URL+"/slow" {
+				t.Fatalf("got %+v, want %s", e, kind)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("timed out waiting for %s", kind)
+		}
+	}
+}
+
+func TestRegisterAndReleaseShortcut(t *testing.T) {
+	const shortcut = "Cmd+Ctrl+Option+Shift+K"
+	for range 2 {
+		key, err := shell.RegisterHotkey(shortcut, func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { key.Unregister() })
+		if key.String() != shortcut {
+			t.Fatalf("shortcut = %q", key)
+		}
+		if duplicate, err := shell.RegisterHotkey(shortcut, func() {}); err == nil {
+			duplicate.Unregister()
+			t.Error("a second registration succeeded")
+		}
+		if err := key.Unregister(); err != nil {
+			t.Fatal(err)
+		}
+		if err := key.Unregister(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if key, err := shell.RegisterHotkey("Cmd+F24", func() {}); err == nil {
+		key.Unregister()
+		t.Fatal("macOS accepted an unmapped key")
+	}
+}
+
+func TestTrayCommands(t *testing.T) {
+	initial := []shell.MenuItem{{Title: "Initial", Command: "initial"}}
+	t.Cleanup(func() {
+		if err := shell.SetTrayMenu(initial); err != nil {
+			t.Error(err)
+		}
+	})
+	if trayAction(false) != 1 || receive(t, trayCommands) != "initial" {
+		t.Fatal("initial tray menu not installed")
+	}
+	if err := shell.SetTrayMenu([]shell.MenuItem{
+		{Title: "Updated", Command: "updated"}, {Separator: true}, {Title: "Unavailable", Command: "disabled", Disabled: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if trayAction(false) != 3 || receive(t, trayCommands) != "updated" {
+		t.Fatal("tray menu not updated")
+	}
+	if err := shell.SetTrayMenu(nil); err != nil || trayAction(false) != 0 {
+		t.Fatalf("failed to clear tray menu: %v", err)
+	}
+}
+
+func runTestApp(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0])
+	child.Env = append(os.Environ(), "GO_SHELL_LIVE_APP="+mode)
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%s app: %v (%v) %s", mode, err, ctx.Err(), out)
+	}
+}
+
+func TestClickOnlyTray(t *testing.T) { runTestApp(t, "click") }
+
+func TestLastPassivePanelClosesApp(t *testing.T) { runTestApp(t, "panel") }
+
+// With no tray, the last panel must keep Run alive and then let it finish,
+// even though AppKit normally ignores panels when counting document windows.
+func panelApp() error {
+	result := make(chan error, 1)
+	ready := make(chan struct{})
+	loaded := sync.OnceFunc(func() { close(ready) })
+	go func() {
+		<-ready
+		panel, err := shell.NewWindow(shell.WindowOptions{
+			NoActivate: true, SkipTaskbar: true, Frameless: true, Width: 30, Height: 30,
+		})
+		if err == nil {
+			closeInitialWindow()
+			if !panel.Visible() {
+				err = errors.New("closing the initial window also closed the panel")
+			} else {
+				err = panel.Close()
+			}
+		}
+		result <- err
+		if err != nil {
+			shell.Quit()
+		}
+	}()
+	err := shell.Run(shell.Options{
+		Title: "go-shell panel test", Width: 320, Height: 180,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "<!doctype html><title>go-shell live tests</title>")
+		}),
+		OnPageEvent: func(e shell.PageEvent) {
+			if e.Kind == shell.PageLoaded {
+				loaded()
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return <-result
+}
+
+// Exercise an initial window with app-level page events and a click-only
+// status item in a separate process. AppKit owns the main thread.
+func clickOnlyApp(icon []byte) error {
+	result := make(chan error, 1)
+	clicked := make(chan struct{}, 1)
+	ready := make(chan struct{}, 1)
+	go func() {
+		defer shell.Quit()
+		select {
+		case <-ready:
+		case <-time.After(20 * time.Second):
+			result <- errors.New("initial page never ready")
+			return
+		}
+		if err := shell.SetTrayMenu([]shell.MenuItem{{Title: "One", Command: "one"}}); err == nil {
+			result <- errors.New("accepted menu without a callback")
+			return
+		}
+		if trayAction(true) != 0 {
+			result <- errors.New("click-only tray created a popover or menu")
+			return
+		}
+		select {
+		case <-clicked:
+			result <- nil
+		case <-time.After(5 * time.Second):
+			result <- errors.New("tray click never arrived")
+		}
+	}()
+	err := shell.Run(shell.Options{
+		Title: "go-shell click test", Width: 320, Height: 180,
+		Tray: &shell.TrayOptions{Icon: icon, OnClick: func() { clicked <- struct{}{} }},
+		OnPageEvent: func(e shell.PageEvent) {
+			if e.Kind == shell.PageLoaded {
+				ready <- struct{}{}
+			}
+		},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "<!doctype html><title>go-shell live tests</title>")
+		}),
+	})
+	if err != nil {
+		return err
+	}
+	return <-result
+}
+
+func TestFocusCallbacks(t *testing.T) {
+	changes := make(chan bool, 4)
+	w := create(t, shell.WindowOptions{Hidden: true, OnFocusChange: func(focused bool) {
+		changes <- focused
+	}})
+	focusNotifications(w.Handle())
+	if !receive(t, changes) || receive(t, changes) {
+		t.Fatal("expected a focus event followed by a blur")
+	}
+}
+
+func TestDockBadge(t *testing.T) {
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	panel := create(t, shell.WindowOptions{Hidden: true, SkipTaskbar: true})
+	if err := panel.SetOverlayIcon(icon.Bytes(), "Unread"); err == nil {
+		t.Fatal("SkipTaskbar window installed a Dock badge")
+	}
+
+	first := create(t, shell.WindowOptions{Hidden: true})
+	second := create(t, shell.WindowOptions{Hidden: true})
+	for _, w := range []*shell.Window{first, second} {
+		if err := w.SetOverlayIcon(icon.Bytes(), "Unread"); err != nil || !badgeOwnedBy(w.Handle()) {
+			t.Fatalf("failed to install Dock badge: %v", err)
+		}
+	}
+	if err := first.Close(); err != nil || !badgeOwnedBy(second.Handle()) {
+		t.Fatalf("closing first window lost second window's badge: %v", err)
+	}
+	if err := second.SetOverlayIcon(nil, ""); err != nil || !badgeOwnedBy(0) {
+		t.Fatalf("failed to clear Dock badge: %v", err)
+	}
+	if err := second.SetOverlayIcon(icon.Bytes(), "Unread"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil || !badgeOwnedBy(0) {
+		t.Fatalf("badge outlived its owner: %v", err)
+	}
+}
+
+func TestFixedTitleAndLimitsAfterPageLoad(t *testing.T) {
+	events := make(chan shell.PageEvent, 4)
+	w := create(t, shell.WindowOptions{
+		Title: "Fixed title", Hidden: true, Fixed: true,
+		Width: 400, Height: 300, MinWidth: 300, MinHeight: 200, MaxWidth: 600, MaxHeight: 450,
+		OnPageEvent: func(e shell.PageEvent) { events <- e },
+	})
+	if e := receive(t, events); e.Kind != shell.PageLoaded {
+		t.Fatalf("expected a loaded page, got %+v", e)
+	}
+	if !checkFixedWindow(w.Handle()) {
+		t.Fatal("native window lost its explicit title, fixed style or size limits")
+	}
+}
+
+func TestBoundsWhileZoomed(t *testing.T) {
+	w := create(t, shell.WindowOptions{NoSavedPlacement: true, Width: 360, Height: 240})
+	before, err := w.Bounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zoomWindow(w.Handle()) {
+		t.Fatal("AppKit did not zoom a resizable window")
+	}
+	if got, err := w.Bounds(); err != nil || got != before {
+		t.Fatalf("zoomed Bounds = %+v, %v, want %+v", got, err, before)
+	}
+	after := before
+	after.Width += 20
+	if err := w.SetBounds(after); err != nil {
+		t.Fatal(err)
+	}
+	if zoomWindow(w.Handle()) {
+		t.Fatal("unzoom failed")
+	}
+	if got, err := w.Bounds(); err != nil || got != after {
+		t.Fatalf("restored bounds = %+v, %v, want %+v", got, err, after)
+	}
+}

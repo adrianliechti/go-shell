@@ -1,5 +1,4 @@
-#import <Cocoa/Cocoa.h>
-#import <WebKit/WebKit.h>
+#import "shell_app_darwin.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <stdint.h>
@@ -7,85 +6,22 @@
 
 extern void shellPickedPath(const char *path, uintptr_t ctx);
 extern void shellMessageDone(bool ok, uintptr_t ctx);
-extern void shellAttachRenderer(uintptr_t ctx, void *webView);
 extern void shellWindowClosed(uintptr_t ctx);
 extern void shellOpenURLs(uintptr_t app, uintptr_t window, const char *urls);
 extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
-extern void shellDrainWindowRequests(int stopping);
-void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView, NSInteger height);
-void ShellPublishTitleBarMetrics(NSWindow *window, WKWebView *webView, NSInteger requestedHeight);
+extern void shellDidFinishLaunching(void);
+extern void shellDisplaysChanged(void);
+extern void shellTrayEvent(const char *command);
+extern void shellDrainMain(int stopping);
 
-static void *ShellTitleContext = &ShellTitleContext;
-
-@class ShellWindow;
-
-// ShellApp is the application delegate. It holds what all windows share — the
-// options, the menu and the downloads — and quits the app.
-@interface ShellApp : NSObject <NSApplicationDelegate, NSWindowDelegate, WKDownloadDelegate>
-
-@property(strong) NSURL *baseURL;
-@property(copy) NSString *title;
-@property NSInteger width;
-@property NSInteger height;
-@property NSInteger minWidth;
-@property NSInteger minHeight;
-@property BOOL debug;
-@property BOOL microphone;
-@property BOOL titleBarOverlay;
-@property NSInteger titleBarHeight;
-@property(copy) NSString *shellEnvironment;
-// zoomCommands: the View menu's zoom items are the app's commands.
-@property BOOL zoomCommands;
-@property(strong) NSMutableArray<ShellWindow *> *windows;
-@property(weak) ShellWindow *lastKeyWindow;
-@property(strong) NSMutableDictionary<NSString *, NSMenuItem *> *commandItems;
-@property(strong) NSMutableDictionary<NSString *, NSNumber *> *commandDefaults;
-@property(strong) NSMapTable<WKDownload *, NSURL *> *downloads;
-@property uintptr_t shutdownContext;
-@property BOOL shutdownStarted;
-@property uintptr_t openContext;
-@property(weak) ShellWindow *launchWindow;
-
-// The tray: a menu bar item whose panel shows one of the app's pages. With a
-// tray the app outlives its windows, and shows in the Dock only while one is
-// open.
-@property(strong) NSStatusItem *statusItem;
-@property(strong) NSPanel *trayPanel;
-@property(strong) ShellWindow *trayView;
-@property(strong) id trayLocalMonitor;
-@property(strong) id trayGlobalMonitor;
-@property CGFloat trayMaxHeight;
-
-- (ShellWindow *)openWindowWithURL:(NSURL *)url;
-- (void)showWindowWithURL:(NSURL *)url;
-- (ShellWindow *)raiseMainWindow;
-- (void)closeTray;
-- (void)fitTrayToHeight:(CGFloat)height;
-- (ShellWindow *)activeWindow;
-- (BOOL)isAppURL:(NSURL *)url;
-- (void)showCommandStatesOf:(ShellWindow *)window;
-
-@end
-
-// ShellWindow is one window and its web view: it answers the page's dialogs
-// and navigations, and remembers which File menu commands its page enabled.
-@interface ShellWindow : NSObject <NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler>
-
-@property(weak) ShellApp *app;
-@property(strong) NSWindow *window;
-@property(strong) WKWebView *webView;
-@property(strong) NSMutableDictionary<NSString *, NSNumber *> *commandStates;
-@property BOOL closed;
-@property BOOL auxiliary;
-// hooks is the Go side's handle for the window: its renderer and close
-// callback, 0 for none.
-@property uintptr_t hooks;
-
-@end
+extern bool shellOpenAppWindow(bool initial);
+void *ShellTitleContext = &ShellTitleContext;
 
 // The application delegate lives for the whole run: NSApp.delegate is weak.
 static ShellApp *gApp;
+
+ShellApp *ShellCurrentApp(void) { return gApp; }
 
 // ShellTrayPanel is the borderless panel under the menu bar item. Borderless
 // windows refuse key status by default, which would keep keyboard input from
@@ -105,6 +41,11 @@ static ShellApp *gApp;
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (self.closed) return;
+    if ([message.name isEqualToString:@"shellConsole"]) {
+        [self receiveConsoleMessage:message];
+        return;
+    }
     if ([message.name isEqualToString:@"shellTitleBar"]) {
         [self publishTitleBarMetrics];
         return;
@@ -140,7 +81,7 @@ static ShellApp *gApp;
 }
 
 - (void)publishTitleBarMetrics {
-    if (!self.app.titleBarOverlay) {
+    if (!self.overlay || self.closed) {
         return;
     }
 
@@ -156,7 +97,7 @@ static ShellApp *gApp;
 }
 
 - (void)dispatchCommand:(NSString *)command {
-    if (command.length == 0) {
+    if (self.external || command.length == 0) {
         return;
     }
 
@@ -179,7 +120,7 @@ static ShellApp *gApp;
 }
 
 - (void)shellZoomIn:(id)sender {
-    if (self.app.zoomCommands) {
+    if (self.app.zoomCommands && !self.external) {
         [self dispatchCommand:@"zoom-in"];
         return;
     }
@@ -187,7 +128,7 @@ static ShellApp *gApp;
 }
 
 - (void)shellZoomOut:(id)sender {
-    if (self.app.zoomCommands) {
+    if (self.app.zoomCommands && !self.external) {
         [self dispatchCommand:@"zoom-out"];
         return;
     }
@@ -195,7 +136,7 @@ static ShellApp *gApp;
 }
 
 - (void)shellActualSize:(id)sender {
-    if (self.app.zoomCommands) {
+    if (self.app.zoomCommands && !self.external) {
         [self dispatchCommand:@"actual-size"];
         return;
     }
@@ -215,6 +156,42 @@ static ShellApp *gApp;
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     self.app.lastKeyWindow = self;
     [self.app showCommandStatesOf:self];
+    if (self.focusEvents && self.hooks) shellFocusChanged(self.hooks, true);
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    if (self.focusEvents && self.hooks) shellFocusChanged(self.hooks, false);
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    if (!self.hideOnClose || self.app.shutdownStarted) return YES;
+    [sender orderOut:nil];
+    [self updateMouseHandling];
+    return NO;
+}
+
+- (void)windowDidMove:(NSNotification *)notification {
+    if (self.keepInWorkArea && !self.settingFrame && NSEvent.pressedMouseButtons) {
+        [self keepInsideWorkArea];
+    }
+}
+
+- (void)windowWillEnterFullScreen:(NSNotification *)notification {
+    self.restoreFrame = self.window.frame;
+}
+
+- (void)windowDidExitFullScreen:(NSNotification *)notification {
+    [self restoreBounds];
+}
+
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
+    [self restoreBounds];
+}
+
+- (void)restoreBounds {
+    if (self.restoreChanged) [self.window setFrame:self.restoreFrame display:YES];
+    self.restoreChanged = NO;
+    self.restoreFrame = NSZeroRect;
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
@@ -222,12 +199,19 @@ static ShellApp *gApp;
         return;
     }
     self.closed = YES;
+    [self.mouseTimer invalidate];
+    self.mouseTimer = nil;
+    [self.responseTimer invalidate];
+    self.responseTimer = nil;
+    [self clearBadge];
     if (self.hooks) {
         shellWindowClosed(self.hooks);
         self.hooks = 0;
     }
 
     [self.webView removeObserver:self forKeyPath:@"title" context:ShellTitleContext];
+    self.webView.navigationDelegate = nil;
+    self.webView.UIDelegate = nil;
     // The content controller holds its message handlers strongly, this
     // window among them.
     [self.webView.configuration.userContentController removeAllScriptMessageHandlers];
@@ -271,11 +255,42 @@ static ShellApp *gApp;
         return;
     }
 
+    if (self.ownTitle || self.external) return;
     NSString *title = self.webView.title;
     self.window.title = title.length > 0 ? title : self.app.title;
 }
 
 #pragma mark - Navigation
+
+static NSInteger EffectivePort(NSURL *url) {
+    if (url.port) return url.port.integerValue;
+    if ([url.scheme.lowercaseString isEqual:@"http"]) return 80;
+    if ([url.scheme.lowercaseString isEqual:@"https"]) return 443;
+    return 0;
+}
+
+static BOOL SameOrigin(NSURL *base, NSURL *url) {
+    return [base.scheme.lowercaseString isEqual:url.scheme.lowercaseString] &&
+           [base.host.lowercaseString isEqual:url.host.lowercaseString] &&
+           EffectivePort(base) == EffectivePort(url);
+}
+
+- (BOOL)allowsURL:(NSURL *)url {
+    if (!self.external) return [self.app isAppURL:url];
+    // loadHTMLString:baseURL:nil is used only for the shell's status pages.
+    if (!self.externalURL) return [url.absoluteString isEqual:@"about:blank"];
+    if ([url.scheme isEqual:@"blob"]) {
+        url = [NSURL URLWithString:[url.absoluteString substringFromIndex:5]];
+    }
+    return !url.user && !url.password && SameOrigin(self.externalURL, url);
+}
+
+- (void)openOutside:(NSURL *)url {
+    // Embedded sites may open ordinary web links, never arbitrary OS handlers.
+    if (self.external && (!url.host.length || url.user || url.password ||
+        ![@[@"http", @"https"] containsObject:url.scheme.lowercaseString])) return;
+    [NSWorkspace.sharedWorkspace openURL:url];
+}
 
 // target="_blank" and window.open land here: open externals in the default
 // browser, keep same-origin targets in this window (never spawn a window).
@@ -289,10 +304,10 @@ static ShellApp *gApp;
         return nil;
     }
 
-    if ([self.app isAppURL:url]) {
+    if ([self allowsURL:url]) {
         [webView loadRequest:navigationAction.request];
     } else {
-        [[NSWorkspace sharedWorkspace] openURL:url];
+        [self openOutside:url];
     }
 
     return nil;
@@ -303,7 +318,7 @@ static ShellApp *gApp;
                     decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     // Anchors with a download attribute (including blob: URLs built by the
     // page) become WKDownloads instead of navigations.
-    if (navigationAction.shouldPerformDownload) {
+    if (navigationAction.shouldPerformDownload && !self.external) {
         decisionHandler(WKNavigationActionPolicyDownload);
         return;
     }
@@ -314,8 +329,8 @@ static ShellApp *gApp;
     // Cover redirects and JS-driven navigations (navigationType Other), not
     // just clicked links: any of them leaving the app's origin would otherwise
     // take over the window with no toolbar or way back.
-    if (url != nil && isMainFrame && ![self.app isAppURL:url]) {
-        [[NSWorkspace sharedWorkspace] openURL:url];
+    if (url != nil && isMainFrame && ![self allowsURL:url]) {
+        [self openOutside:url];
         decisionHandler(WKNavigationActionPolicyCancel);
         return;
     }
@@ -326,6 +341,11 @@ static ShellApp *gApp;
 - (void)webView:(WKWebView *)webView
     decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse
                       decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
+    if (self.external && navigationResponse.forMainFrame && ![self allowsURL:navigationResponse.response.URL]) {
+        [self openOutside:navigationResponse.response.URL];
+        decisionHandler(WKNavigationResponsePolicyCancel);
+        return;
+    }
     // Server responses the web view cannot render (archives, binaries, ...)
     // and explicit attachments (Content-Disposition) become downloads instead
     // of dead navigations.
@@ -337,7 +357,7 @@ static ShellApp *gApp;
     }
 
     if (navigationResponse.forMainFrame && (attachment || !navigationResponse.canShowMIMEType)) {
-        decisionHandler(WKNavigationResponsePolicyDownload);
+        decisionHandler(self.external ? WKNavigationResponsePolicyCancel : WKNavigationResponsePolicyDownload);
         return;
     }
 
@@ -410,11 +430,11 @@ static ShellApp *gApp;
                                       type:(WKMediaCaptureType)type
                            decisionHandler:(void (^)(WKPermissionDecision decision))decisionHandler {
     NSURL *base = self.app.baseURL;
-    NSInteger port = base.port ? base.port.integerValue : 0;
-    BOOL appOrigin = [origin.protocol isEqualToString:base.scheme] &&
-                     [origin.host isEqualToString:base.host] &&
-                     origin.port == port;
-    BOOL allowed = self.app.microphone && type == WKMediaCaptureTypeMicrophone && frame.isMainFrame && appOrigin;
+    NSInteger port = origin.port ?: ([origin.protocol isEqual:@"https"] ? 443 : 80);
+    BOOL appOrigin = [origin.protocol.lowercaseString isEqual:base.scheme.lowercaseString] &&
+                     [origin.host.lowercaseString isEqual:base.host.lowercaseString] &&
+                     port == EffectivePort(base);
+    BOOL allowed = !self.external && self.microphone && type == WKMediaCaptureTypeMicrophone && frame.isMainFrame && appOrigin;
     decisionHandler(allowed ? WKPermissionDecisionGrant : WKPermissionDecisionDeny);
 }
 
@@ -444,6 +464,11 @@ static ShellApp *gApp;
         [self.launchWindow.webView loadRequest:[NSURLRequest requestWithURL:self.baseURL]];
         self.launchWindow = nil;
     }
+    shellDidFinishLaunching();
+}
+
+- (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
+    if (!self.shutdownStarted) shellDisplaysChanged();
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
@@ -463,14 +488,18 @@ static ShellApp *gApp;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
-    return self.statusItem == nil;
+    if (self.statusItem != nil) return NO;
+    for (ShellWindow *window in self.windows) {
+        if (!window.closed) return NO;
+    }
+    return YES;
 }
 
 // Opening the app again (Finder, Spotlight, the Dock) while only its tray is
 // left brings back a window.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
     if (self.statusItem != nil && !visible && !self.shutdownStarted) {
-        [self showWindowWithURL:self.baseURL];
+        if (![self raiseMainWindow]) shellOpenAppWindow(false);
         return NO;
     }
     return YES;
@@ -501,7 +530,7 @@ static ShellApp *gApp;
     }
 
     self.shutdownStarted = YES;
-    shellDrainWindowRequests(1);
+    shellDrainMain(1);
     [self closeTray];
     // Not visible = NO: AppKit saves that as the user hiding the item, so it
     // would stay hidden on the next launch.
@@ -536,9 +565,7 @@ static ShellApp *gApp;
 }
 
 - (BOOL)isAppURL:(NSURL *)url {
-    return [url.scheme isEqualToString:self.baseURL.scheme] &&
-           [url.host isEqualToString:self.baseURL.host] &&
-           ((url.port == nil && self.baseURL.port == nil) || [url.port isEqualToNumber:self.baseURL.port]);
+    return SameOrigin(self.baseURL, url);
 }
 
 - (ShellWindow *)windowFor:(NSWindow *)window {
@@ -580,7 +607,7 @@ static ShellApp *gApp;
 - (void)showCommandStatesOf:(ShellWindow *)window {
     [self.commandItems enumerateKeysAndObjectsUsingBlock:^(NSString *command, NSMenuItem *item, BOOL *stop) {
         NSNumber *enabled = window.commandStates[command] ?: self.commandDefaults[command];
-        item.enabled = window != nil && enabled.boolValue;
+        item.enabled = window != nil && !window.external && enabled.boolValue;
     }];
 }
 
@@ -589,6 +616,9 @@ static ShellApp *gApp;
 - (WKWebView *)webViewFor:(ShellWindow *)controller frame:(NSRect)frame environment:(NSString *)environment {
     WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
 
+    if (controller.external) {
+        configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    }
     if (self.debug) {
         [configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
     }
@@ -607,6 +637,7 @@ static ShellApp *gApp;
     controller.commandStates = [NSMutableDictionary dictionary];
     webView.UIDelegate = controller;
     webView.navigationDelegate = controller;
+    if (controller.external) return webView;
 
     NSString *commandStateScript = @"window.addEventListener('shell:command-state',(event)=>{"
         "const state=event.detail;"
@@ -629,129 +660,24 @@ static ShellApp *gApp;
     return webView;
 }
 
-- (ShellWindow *)openWindowWithURL:(NSURL *)url {
-    ShellWindow *from = self.activeWindow;
-
-    NSRect frame = NSMakeRect(0, 0, self.width, self.height);
-    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-
-    // Request the full-size content view up front: AppKit keeps the content
-    // size when the style mask changes later, so adding it after the frame
-    // autosave restored the window would shrink it by the title-bar height
-    // on every launch.
-    if (self.titleBarOverlay) {
-        style |= NSWindowStyleMaskFullSizeContentView;
+// Floating windows are positioned by the app. An auxiliary window may
+// influence cascading but never receives ShowWindow or OS links.
+- (ShellWindow *)ordinaryWindowForLinks:(BOOL)links {
+    ShellWindow *active = self.activeWindow;
+    if (active && !active.floating && (!links || !active.auxiliary)) return active;
+    for (ShellWindow *w in self.windows.reverseObjectEnumerator) {
+        if (!w.closed && !w.floating && (!links || !w.auxiliary)) return w;
     }
-
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
-                                                   styleMask:style
-                                                     backing:NSBackingStoreBuffered
-                                                       defer:NO];
-    // ARC owns the window; AppKit must not release it again when it closes.
-    window.releasedWhenClosed = NO;
-    window.title = self.title;
-    window.tabbingMode = NSWindowTabbingModeDisallowed;
-
-    // Matches the system appearance, so the moment before the first page
-    // paint doesn't flash white in dark mode.
-    window.backgroundColor = [NSColor windowBackgroundColor];
-
-    if (self.minWidth > 0 || self.minHeight > 0) {
-        NSSize minimum = window.minSize;
-        if (self.minWidth > 0) {
-            minimum.width = self.minWidth;
-        }
-        if (self.minHeight > 0) {
-            minimum.height = self.minHeight;
-        }
-        window.minSize = minimum;
-    }
-
-    if (from == nil) {
-        [window center];
-        [window setFrameAutosaveName:[self.title stringByAppendingString:@"Window"]];
-    } else {
-        // Further windows take the size of the window in front and open
-        // offset from it; only the first one saves its frame.
-        NSRect front = from.window.frame;
-        [window setFrame:front display:NO];
-        NSPoint next = [window cascadeTopLeftFromPoint:NSMakePoint(NSMinX(front), NSMaxY(front))];
-        [window cascadeTopLeftFromPoint:next];
-    }
-
-    ShellWindow *controller = [ShellWindow new];
-    controller.app = self;
-    controller.window = window;
-    window.delegate = controller;
-
-    WKWebView *webView = [self webViewFor:controller frame:frame environment:self.shellEnvironment];
-    WKUserContentController *userContent = webView.configuration.userContentController;
-    if (self.titleBarOverlay) {
-        ShellConfigureTitleBar(window, webView, self.titleBarHeight);
-        [userContent addScriptMessageHandler:controller name:@"shellTitleBar"];
-    }
-
-    [webView addObserver:controller forKeyPath:@"title" options:0 context:ShellTitleContext];
-    [self.windows addObject:controller];
-
-    window.contentView = webView;
-    if (self.openContext && !NSApp.running) {
-        self.launchWindow = controller;
-    } else {
-        [webView loadRequest:[NSURLRequest requestWithURL:url]];
-    }
-
-    // A tray app joins the Dock and app switcher while it has a window.
-    if (self.statusItem != nil) {
-        [self closeTray];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        [NSApp activateIgnoringOtherApps:YES];
-    }
-
-    [window makeKeyAndOrderFront:nil];
-
-    if (self.titleBarOverlay) {
-        [controller publishTitleBarMetrics];
-        __weak ShellWindow *opening = controller;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [opening publishTitleBarMetrics];
-        });
-    }
-
-    return controller;
+    return nil;
 }
 
-// Select a main window for ShowWindow and external links without changing which window
-// receives commands, dialogs or placement for additional windows.
-- (void)showWindowWithURL:(NSURL *)url {
-    if (![self raiseMainWindow]) {
-        [self openWindowWithURL:url];
-    }
+- (ShellWindow *)referenceWindow {
+    return [self ordinaryWindowForLinks:NO];
 }
 
 - (ShellWindow *)raiseMainWindow {
-    ShellWindow *front = self.activeWindow;
-    if (front.auxiliary) {
-        front = nil;
-        for (ShellWindow *candidate in self.windows.reverseObjectEnumerator) {
-            if (!candidate.closed && !candidate.auxiliary) {
-                front = candidate;
-                break;
-            }
-        }
-    }
-    if (front == nil) {
-        return nil;
-    }
-
-    [self closeTray];
-    [NSApp unhide:nil];
-    if (front.window.miniaturized) {
-        [front.window deminiaturize:nil];
-    }
-    [NSApp activateIgnoringOtherApps:YES];
-    [front.window makeKeyAndOrderFront:nil];
+    ShellWindow *front = [self ordinaryWindowForLinks:YES];
+    [front present:YES];
     return front;
 }
 
@@ -793,6 +719,7 @@ static NSImage *TrayMask(CGFloat radius) {
     button.action = @selector(toggleTray:);
     // Like a menu, open on mouse down.
     [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
+    if (self.trayClick) return; // no popover or web view
 
     // A non-activating panel takes the keyboard without activating the app,
     // so the app the user came from keeps its focus once the panel closes.
@@ -824,6 +751,7 @@ static NSImage *TrayMask(CGFloat radius) {
 
     ShellWindow *controller = [ShellWindow new];
     controller.app = self;
+    controller.microphone = self.microphone;
     controller.window = panel; // the page's dialogs become sheets on the panel
 
     WKWebView *webView = [self webViewFor:controller frame:frame environment:environment];
@@ -896,8 +824,25 @@ static NSImage *TrayMask(CGFloat radius) {
     return NSMouseInRect(NSEvent.mouseLocation, item, NO);
 }
 
+- (void)trayCommand:(NSMenuItem *)item {
+    if (!self.shutdownStarted) shellTrayEvent([item.representedObject UTF8String]);
+}
+
 - (void)toggleTray:(id)sender {
-    if (self.trayPanel.visible) {
+    if (self.shutdownStarted) return;
+    NSEvent *event = NSApp.currentEvent;
+    BOOL context = event.type == NSEventTypeRightMouseDown ||
+                   (event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl));
+    if (context && self.trayMenu.numberOfItems) {
+        [self closeTray];
+        NSStatusBarButton *button = self.statusItem.button;
+        CGFloat y = button.flipped ? NSMaxY(button.bounds) : NSMinY(button.bounds);
+        button.highlighted = YES;
+        [self.trayMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, y) inView:button];
+        button.highlighted = NO;
+    } else if (self.trayClick) {
+        shellTrayEvent(NULL);
+    } else if (self.trayPanel.visible) {
         [self closeTray];
     } else {
         [self openTray];
@@ -1212,35 +1157,10 @@ void ShellMessage(const char *title, const char *message, bool confirm, uintptr_
     });
 }
 
-void ShellScheduleNewWindows(void) {
+void ShellScheduleMain(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        shellDrainWindowRequests(0);
+        shellDrainMain(0);
     });
-}
-
-// ShellAdoptHooks gives a window that just opened the Go side's hooks: its
-// renderer gets the web view before the page loads.
-static void ShellAdoptHooks(ShellWindow *window, uintptr_t hooks) {
-    if (window == nil || hooks == 0) {
-        return;
-    }
-    window.hooks = hooks;
-    shellAttachRenderer(hooks, (__bridge void *)window.webView);
-}
-
-// Called on the main thread while draining window requests. The window
-// takes the hooks when it opens.
-int ShellOpenWindow(const char *url, uintptr_t hooks, bool auxiliary) {
-    NSString *address = [NSString stringWithUTF8String:url];
-    NSURL *target = address ? [NSURL URLWithString:address] : nil;
-
-    if (gApp.shutdownStarted || target == nil || ![gApp isAppURL:target]) {
-        return 0;
-    }
-    ShellWindow *window = [gApp openWindowWithURL:target];
-    window.auxiliary = auxiliary;
-    ShellAdoptHooks(window, hooks);
-    return window != nil;
 }
 
 // ShellMenuChoice records the item the user picks in a context menu.
@@ -1254,41 +1174,56 @@ int ShellOpenWindow(const char *url, uintptr_t hooks, bool auxiliary) {
 }
 @end
 
+static NSMenu *PopupMenu(NSArray *definitions, id target, SEL action) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    for (id value in definitions) {
+        if (![value isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSDictionary *definition = value;
+        if ([definition[@"separator"] boolValue]) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+        NSString *title = definition[@"title"];
+        NSString *command = definition[@"command"];
+        if (![title isKindOfClass:[NSString class]] || ![command isKindOfClass:[NSString class]]) {
+            continue;
+        }
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+        item.target = target;
+        item.representedObject = command;
+        item.enabled = ![definition[@"disabled"] boolValue];
+        [menu addItem:item];
+    }
+
+    return menu;
+}
+
+static NSArray *MenuDefinitions(const char *json) {
+    NSData *data = [@(json) dataUsingEncoding:NSUTF8StringEncoding];
+    id items = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return [items isKindOfClass:NSArray.class] ? items : @[];
+}
+
+void ShellSetTrayMenu(const char *items) {
+    gApp.trayMenu = PopupMenu(MenuDefinitions(items), gApp, @selector(trayCommand:));
+}
+
 // ShellContextMenu pops up a menu at the mouse pointer, in the window
 // beneath it, as Electron's Menu.popup does, and reports the chosen item's
 // command (NULL when dismissed).
 void ShellContextMenu(const char *items, uintptr_t ctx) {
-    NSData *data = [[NSString stringWithUTF8String:items] dataUsingEncoding:NSUTF8StringEncoding];
+    NSArray *parsed = MenuDefinitions(items);
     dispatch_async(dispatch_get_main_queue(), ^{
-        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-        if (gApp.shutdownStarted || ![parsed isKindOfClass:[NSArray class]]) {
+        if (gApp.shutdownStarted || !parsed.count) {
             shellContextMenuDone(NULL, ctx);
             return;
         }
 
         ShellMenuChoice *choice = [ShellMenuChoice new];
-        NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
-        menu.autoenablesItems = NO;
-        for (id value in parsed) {
-            if (![value isKindOfClass:[NSDictionary class]]) {
-                continue;
-            }
-            NSDictionary *definition = value;
-            if ([definition[@"separator"] boolValue]) {
-                [menu addItem:[NSMenuItem separatorItem]];
-                continue;
-            }
-            NSString *title = definition[@"title"];
-            NSString *command = definition[@"command"];
-            if (![title isKindOfClass:[NSString class]] || ![command isKindOfClass:[NSString class]]) {
-                continue;
-            }
-            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-            item.target = choice;
-            item.representedObject = command;
-            item.enabled = ![definition[@"disabled"] boolValue];
-            [menu addItem:item];
-        }
+        NSMenu *menu = PopupMenu(parsed, choice, @selector(choose:));
 
         // Anchored to the web view under the pointer, the menu takes its
         // window's appearance; elsewhere it opens in screen coordinates.
@@ -1314,16 +1249,8 @@ void ShellContextMenu(const char *items, uintptr_t ctx) {
     });
 }
 
-// Called on the main thread while draining window requests.
-int ShellShowWindow(const char *url) {
-    NSString *address = [NSString stringWithUTF8String:url];
-    NSURL *target = address ? [NSURL URLWithString:address] : nil;
-
-    if (gApp.shutdownStarted || target == nil || ![gApp isAppURL:target]) {
-        return 0;
-    }
-    [gApp showWindowWithURL:target];
-    return 1;
+bool ShellRaiseMainWindow(void) {
+    return !gApp.shutdownStarted && [gApp raiseMainWindow] != nil;
 }
 
 void ShellQuit(void) {
@@ -1332,90 +1259,49 @@ void ShellQuit(void) {
     [NSApp performSelectorOnMainThread:@selector(terminate:) withObject:nil waitUntilDone:NO];
 }
 
-void ShellRun(
-    const char *url,
-    const char *title,
-    int width,
-    int height,
-    int minWidth,
-    int minHeight,
-    int debug,
-    int microphone,
-    int titleBarOverlay,
-    int titleBarHeight,
-    const char *shellEnvironment,
-    const char *fileMenu,
-    uintptr_t shutdownContext,
-    uintptr_t windowContext,
-    const char *trayURL,
-    const void *trayIcon,
-    int trayIconLength,
-    const char *trayTooltip,
-    int trayWidth,
-    int trayHeight,
-    const char *trayEnvironment,
-    int hidden,
-    int zoomCommands,
-    uintptr_t openContext
-) {
+bool ShellRun(const ShellAppOptions *o) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        // Without a window, only the menu bar item shows.
-        [NSApp setActivationPolicy:hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+        [NSApp setActivationPolicy:o->hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
 
         ShellApp *app = [ShellApp new];
-        app.baseURL = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
-        app.title = [NSString stringWithUTF8String:title];
-        app.width = width;
-        app.height = height;
-        app.minWidth = minWidth;
-        app.minHeight = minHeight;
-        app.debug = debug ? YES : NO;
-        app.microphone = microphone ? YES : NO;
-        app.titleBarOverlay = titleBarOverlay ? YES : NO;
-        app.titleBarHeight = titleBarHeight;
-        app.shellEnvironment = shellEnvironment != NULL ? [NSString stringWithUTF8String:shellEnvironment] : nil;
-        app.zoomCommands = zoomCommands ? YES : NO;
+        app.baseURL = [NSURL URLWithString:@(o->url)];
+        if (!app.baseURL) return false;
+        app.title = @(o->title);
+        app.debug = o->debug;
+        app.microphone = o->microphone;
+        app.titleBarHeight = o->titleBarHeight;
+        app.shellEnvironment = @(o->environment);
+        app.zoomCommands = o->zoomCommands;
         app.windows = [NSMutableArray array];
         app.commandItems = [NSMutableDictionary dictionary];
         app.commandDefaults = [NSMutableDictionary dictionary];
         app.downloads = [NSMapTable weakToStrongObjectsMapTable];
-        app.shutdownContext = shutdownContext;
-        app.openContext = openContext;
+        app.shutdownContext = o->shutdownContext;
+        app.openContext = o->openContext;
 
         gApp = app;
-        [NSApp setDelegate:app];
+        NSApp.delegate = app;
+        BuildMenu(app, MenuDefinitions(o->fileMenu));
 
-        NSArray *customFileItems = @[];
-        if (fileMenu != NULL && strlen(fileMenu) > 0) {
-            NSData *data = [[NSString stringWithUTF8String:fileMenu]
-                dataUsingEncoding:NSUTF8StringEncoding];
-            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            if ([parsed isKindOfClass:[NSArray class]]) {
-                customFileItems = parsed;
-            }
-        }
-        BuildMenu(app, customFileItems);
-
-        if (trayURL != NULL && trayIcon != NULL && trayIconLength > 0) {
-            [app installTrayWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:trayURL]]
-                               icon:[NSData dataWithBytes:trayIcon length:trayIconLength]
-                            tooltip:[NSString stringWithUTF8String:trayTooltip]
-                               size:NSMakeSize(trayWidth, trayHeight)
-                        environment:[NSString stringWithUTF8String:trayEnvironment]];
+        if (o->trayIconLength > 0) {
+            app.trayClick = o->trayClick;
+            ShellSetTrayMenu(o->trayMenu);
+            [app installTrayWithURL:[NSURL URLWithString:@(o->trayURL)]
+                               icon:[NSData dataWithBytes:o->trayIcon length:o->trayIconLength]
+                            tooltip:@(o->trayTooltip)
+                               size:NSMakeSize(o->trayWidth, o->trayHeight)
+                        environment:@(o->trayEnvironment)];
         }
 
-        if (!hidden) {
-            ShellWindow *first = [app openWindowWithURL:app.baseURL];
-            if (first) {
-                ShellAdoptHooks(first, windowContext);
-            } else if (windowContext) {
-                shellWindowClosed(windowContext);
-            }
-            [NSApp activateIgnoringOtherApps:YES];
+        bool ok = !o->trayIconLength || app.statusItem != nil;
+        if (ok && !o->hidden) {
+            ok = shellOpenAppWindow(true);
+            if (ok) [NSApp activateIgnoringOtherApps:YES];
         }
-
-        [NSApp run];
+        if (o->systemEvents) [app observeSystemEvents];
+        if (ok) [NSApp run];
+        if (o->systemEvents) [app stopSystemEvents];
 
         // The run loop was stopped by applicationShouldTerminate: — take the
         // windows down before control returns to Go.
@@ -1435,5 +1321,6 @@ void ShellRun(
         }
         NSApp.delegate = nil;
         gApp = nil;
+        return ok;
     }
 }

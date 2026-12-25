@@ -1,9 +1,13 @@
 # go-shell
 
-A minimal desktop shell for local web apps. Each native window hosts the
-platform web view — WKWebView on macOS, WebView2 on Windows 11. No JavaScript
-bridge, no framework; the hosted app talks to its backend over plain HTTP and
+A desktop shell for Go web apps. Each native window hosts WKWebView on
+macOS or WebView2 on Windows 11. The page talks to its backend over HTTP and
 WebSocket. Links leaving the app's origin open in the default browser.
+
+See the [desktop API](#desktop-api) for window controls, displays, overlays
+and external pages. [Tray actions](#click-handler-and-native-menu) and
+[system integration](#shortcuts-launches-and-system-events) work on both
+platforms.
 
 ## Usage
 
@@ -18,11 +22,14 @@ import (
 )
 
 func main() {
-	var handler http.Handler // your app
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte("<!doctype html><title>App</title><h1>Hello</h1>"))
+	})
 
 	err := shell.Run(shell.Options{
 		Title:   "App",
-		Handler: handler, // served on a loopback listener; or set URL instead
+		Handler: handler, // served on a loopback listener
 
 		Width:  1280,
 		Height: 800,
@@ -44,7 +51,9 @@ func main() {
 ```
 
 `shell.Run` must be called from the main goroutine (the native event loop
-runs on the main thread) and blocks until the last window closes.
+runs on the main thread). Use either `Handler` or an existing `URL`. By default,
+`Run` returns when the last window closes. A tray keeps the app running
+until it quits.
 
 `OnShutdown`, when set, runs exactly once after the user closes the last window
 or quits the app and before `Run` returns. On macOS, the native event loop remains
@@ -99,37 +108,183 @@ types round-trip between go-shell apps in one private format. Reading returns
 the supported representations of the first item. The API is only available
 to Go code. It does not grant clipboard permissions to the web view.
 
-### Additional windows
+#### Borrowing the clipboard
 
-Call `NewWindow` from a request handler to open another window at the app's
-original address. Supplied parameters replace matching query keys and the page
-can read them from `location.search`. The shell reserves `shell_token`.
-
-```go
-err := shell.NewWindow(map[string]string{"document": "notes.md"})
-```
-
-`NewWindow` returns when the native window opens, or returns an error if the
-app is shutting down. All windows share the app's handler and session. Without
-a tray (below) the app quits when the last window closes. On macOS each window
-takes its page's `<title>` for the Window menu; on Windows windows are titled
-`Title`.
-
-`OpenWindow` opens one with options: its own `Renderer` for
-[native surfaces](#native-drawing-surfaces), attached before the page loads,
-and `OnClose`, which runs on a goroutine of its own after the window closed.
-Give each window an ID in its params so the handler can tell which renderer a
-request belongs to.
+`SnapshotClipboard()` copies native formats, including those outside
+`ClipboardItem`. Inspect `Formats()` and `Skipped()` before replacing anything.
+Snapshots keep up to 256 MiB. Some formats, such as streamed data, cannot be
+copied. A snapshot of an empty clipboard restores an empty clipboard.
 
 ```go
-r := new(shell.Renderer)
-renderers.Store("2", r)
-err := shell.OpenWindow(shell.WindowOptions{
-    Params:   map[string]string{"window": "2"},
-    Renderer: r,
-    OnClose:  func() { renderers.Delete("2") },
-})
+func pasteText(text string, pasteAndWait func() error) error {
+	saved, err := shell.SnapshotClipboard()
+	if err != nil {
+		return err
+	}
+	if len(saved.Skipped()) != 0 || saved.Sequence() != shell.ClipboardSequence() {
+		return errors.New("clipboard changed or could not be fully saved")
+	}
+	if err := shell.WriteClipboard(shell.ClipboardItem{"text/plain": []byte(text)}); err != nil {
+		return err
+	}
+	mine := shell.ClipboardSequence()
+	err = pasteAndWait()
+	if mine != 0 && shell.ClipboardSequence() == mine {
+		err = errors.Join(err, saved.Restore())
+	}
+	return err
+}
 ```
+
+`Restore` replaces the clipboard unconditionally. Checking the sequence
+helps avoid overwriting something the user copied in the meantime. The check
+and restore are separate operations.
+
+### Desktop API
+
+The same Go API works on macOS and Windows 11. `Run` opens the initial window
+by default. Use `NewWindow` to open another one, or `ShowWindow(params)` to
+bring a main window forward and open one only if needed.
+
+#### Additional windows
+
+Call `shell.NewWindow(shell.WindowOptions{})` from a handler or worker
+goroutine while `Run` is active to open the start page with the app defaults.
+It returns a `*shell.Window` as soon as the native window opens. Use
+`OnPageEvent` to learn when the page finishes loading.
+
+```go
+func openSettings() (*shell.Window, error) {
+	return shell.NewWindow(shell.WindowOptions{
+		Title: "Settings", Path: "/settings",
+		Params: map[string]string{"tab": "audio"},
+		Width:  560, Height: 400, MinWidth: 420,
+		Auxiliary: true, HideOnClose: true,
+	})
+}
+```
+
+`Path` is an absolute path on the app's origin. `Params` replaces matching
+query keys. The shell reserves `shell_token`. App windows share a session.
+Each window can have its own `Renderer`, attached before navigation. Use
+`OnClose` to release per-window resources. A window can add `Microphone`
+permission to the app's defaults.
+
+- `Show`, `ShowInactive`, `Hide` and `Visible` control or inspect visibility.
+  `OnFocusChange` reports keyboard focus. `HideOnClose` keeps the page alive
+  when the user closes the window. Call `Show` to bring it back.
+- `Close` destroys the window, even with `HideOnClose`. Repeated closes are
+  safe. Other operations returning errors then report `ErrWindowClosed`.
+  `Handle` borrows an HWND or NSWindow pointer until close. AppKit access
+  must stay on the main thread.
+- Set minimum or maximum dimensions independently, or use `Fixed` to
+  disable resizing. `NoSavedPlacement` skips restoring and saving a frame.
+  `Fixed` and `Frameless` each conflict with the app's title bar overlay.
+
+#### Upgrading window calls
+
+`NewWindow` now takes `WindowOptions` and returns a handle and an error.
+Discard the handle with `_` if you only need the error. Use named fields
+in `WindowOptions` and `TrayOptions` literals because both gained fields.
+
+| Previous call | Replacement |
+| --- | --- |
+| `err := shell.NewWindow(params)` | `_, err := shell.NewWindow(shell.WindowOptions{Params: params})` |
+| `err := shell.OpenWindow(opts)` | `_, err := shell.NewWindow(opts)` |
+
+#### Placement and floating windows
+
+`Bounds` and `SetBounds` use the **outer** window rectangle, including its
+frame. They access the restored size when minimized or maximized. The origin
+is the top-left of the primary display. Screens to the left have negative X.
+
+| Measurement | Windows | macOS |
+| --- | --- | --- |
+| Initial width and height | Logical pixels | Points |
+| `Rect`, `Point`, `Insets` and interactive regions | Screen pixels | Points |
+| `Display.Scale` | Effective DPI divided by 96 | Backing scale, often 2 on Retina |
+
+```go
+func placeAtTopRight(w *shell.Window) error {
+	p, err := shell.CursorPosition()
+	if err != nil {
+		return err
+	}
+	d, err := shell.DisplayAt(p)
+	if err != nil {
+		return err
+	}
+	r, err := w.Bounds()
+	if err != nil {
+		return err
+	}
+	r.X = d.WorkArea.X + d.WorkArea.Width - r.Width
+	r.Y = d.WorkArea.Y
+	return w.SetBounds(r)
+}
+```
+
+`Displays()` returns the full layout. Refresh it in `Options.OnDisplaysChanged`.
+`DisplayAt` chooses the nearest display in a gap. `KeepInWorkArea` constrains
+user drags, allowing `WorkAreaInsets` such as a shadow past the edge.
+Programmatic placement stays unrestricted.
+
+Any of `Hidden`, `Frameless`, `Transparent`, `AlwaysOnTop`, `SkipTaskbar` or
+`NoActivate` makes a window floating. It skips cascading, saved placement
+and `ShowWindow`. Set `Hidden` to position the window before calling
+`Show` or `ShowInactive`. `NoActivate` keeps keyboard focus with the current
+app. `Transparent` requires `Frameless` and a transparent page background.
+
+`SetClickThrough(true)` passes mouse input to the window underneath.
+`SetInteractiveRegions([]shell.Rect{...})` keeps selected buttons clickable.
+Measure from the window's top-left corner. Multiply CSS coordinates by
+`devicePixelRatio` on Windows. Pointer tracking can take about 16 ms.
+
+`SetOverlayIcon(png, description)` badges a Windows taskbar button or the
+app's shared Dock tile. Pass nil to clear it. On macOS the latest window to
+set a badge owns it until replaced, cleared or closed. `SkipTaskbar` disables
+badges and skips the Windows taskbar and Alt+Tab or the macOS Window menu
+and window cycling. The Dock and Command+Tab represent the whole app.
+`Options.AppUserModelID` controls Windows taskbar grouping. macOS uses the
+app's bundle identifier.
+
+#### External content and diagnostics
+
+Use a separate web profile to display another HTTP or HTTPS app, including
+one on a different loopback port. The external page starts with a loading
+screen and receives no shell commands, app session cookie or microphone grant.
+
+```go
+func openTool(address string) (*shell.Window, error) {
+	w, err := shell.NewWindow(shell.WindowOptions{
+		External: true, Loading: "Starting tool", Title: "Tool",
+		OnPageEvent: func(e shell.PageEvent) {
+			log.Printf("%s %s %s", e.Kind, e.URL, e.Detail)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := w.Navigate(address); err != nil {
+		w.Close()
+		return nil, err
+	}
+	return w, nil
+}
+```
+
+`Navigate` accepts URLs without credentials and selects the allowed origin.
+Links to other web origins open in the default browser. `ShowLoading` and
+`ShowError` display local status pages. `External` excludes `Path`, `Params`,
+`Renderer` and `Microphone`. Windows uses a separate profile shared by external
+windows. WebKit uses a temporary store per window.
+
+`Options.OnPageEvent` reports `PageLoaded`, `PageLoadFailed`, `PageCrashed`
+and `PageUnresponsive` for web pages. WebKit checks responsiveness on visible
+pages. `OnConsole` receives logs and uncaught exceptions. Treat page output as
+untrusted. The shell limits text to about 4 KiB and drops excess messages
+after 1,000 are pending. Each handler can be overridden per window.
+Focus, page and console callbacks run in order on a worker per window.
 
 ### Receiving browser links
 
@@ -153,7 +308,7 @@ err := shell.RunBrowser(shell.BrowserOptions{
 `OnOpenURLs` runs on the native thread and can receive a batch before
 the first page loads. Queue the addresses for the UI and return promptly.
 Use `WindowOptions.OnOpenURLs` to route links to a particular window when
-it is in front. The shell skips auxiliary windows. When none of the main
+it is in front. The shell skips auxiliary and floating windows. When no main
 windows remain, the app callback can open one from a goroutine.
 
 - On macOS, pass `-browser` to `appbundle` to advertise HTTP, HTTPS, HTML
@@ -309,16 +464,66 @@ With a tray the app keeps running after its last window closes, and on macOS
 its Dock icon shows only while a window is open. `Hidden` starts with the icon
 alone. `ShowWindow(params)` brings the front window forward, restoring it if
 minimized, or opens one with `params` when none is open. It skips windows
-opened with `WindowOptions.Auxiliary`, so a chat or inspector can stay
+marked `Auxiliary` or floating, so a chat or inspector can stay
 open while the tray shows the main window. On macOS reopening the app
 from the Dock or Finder does the same. `Quit` closes the windows, runs
 `OnShutdown` and ends the app.
+
+#### Click handler and native menu
+
+`TrayOptions.OnClick` replaces the popover. A right click opens `Menu` when
+present and otherwise follows the normal click action.
+
+```go
+func tray(icon []byte) *shell.TrayOptions {
+	return &shell.TrayOptions{
+		Icon: icon,
+		OnClick: func() {
+			if err := shell.ShowWindow(nil); err != nil {
+				log.Print(err)
+			}
+		},
+		Menu: []shell.MenuItem{{Title: "Quit", Command: "quit"}},
+		OnMenuCommand: func(command string) {
+			if command == "quit" {
+				shell.Quit()
+			}
+		},
+	}
+}
+```
+
+`SetTrayMenu(items)` replaces the menu at runtime. Pass nil to clear it.
+Provide `OnMenuCommand` at startup if you plan to add items. Each item needs
+`Title` and `Command` or `Separator: true`. Use `Disabled` for unavailable items.
+
+### Shortcuts, launches and system events
+
+- `RegisterHotkey("Ctrl+Shift+K", fn)` returns a `*Hotkey` and an error.
+  Register from a worker while `Run` is active. Handle conflicts with system
+  or app shortcuts. Call `Unregister` to release the shortcut early. Holding a
+  key fires once. `Win` maps to Command on macOS and `Alt` to Option. Windows
+  supports F1–F24 and PrintScreen. macOS supports F1–F20.
+- Set `Options.SingleInstance` to a stable name such as `"com.example.app"` to
+  run once per user session. `OnSecondInstance` receives the second launch's
+  arguments after startup. Treat these as untrusted. The second `Run` returns
+  `shell.ErrAlreadyRunning` when the first copy acknowledges receipt. A wrapped
+  error matching `errors.Is(err, shell.ErrAlreadyRunning)` means delivery
+  failed. Log that error before exiting.
+- `Options.OnSystemEvent` reports `SystemThemeChanged`, `SystemSuspending`,
+  `SystemResumed`, `SessionLocked`, `SessionUnlocked`, `SessionConnected` and
+  `SessionDisconnected`. Read the current appearance with `DarkMode()`.
+  On macOS lock notifications are best effort, and connection events follow
+  changes of the active user session.
+
+These callbacks and tray actions run on worker goroutines. They can call
+`ShowWindow` directly.
 
 ## Native drawing surfaces
 
 For a chart, video player, editor or other pixel content, pass a zero-value
 `Renderer` to `Run` and create a surface once the initial window has opened.
-Further windows get their own with `OpenWindow`.
+Pass a separate renderer to `NewWindow` for each additional window.
 The web view handles layout and input. Native layers display above it and
 pass pointer events through to the HTML underneath. macOS uses Core Animation
 and IOSurface. Windows uses DirectComposition and Direct3D 11. Videos
@@ -366,11 +571,10 @@ func showChart(r *shell.Renderer, img *image.RGBA, clip image.Rectangle) (*shell
   when the source size changes. Later updates can be subimages, including
   padded rows. Their rectangles select the pixels to replace. Go buffers
   can be reused when `Present` returns.
-- A renderer belongs to one window at a time: the initial window, or the one
-  `OpenWindow` opened with it. Its methods are safe to call from a handler or
-  worker goroutine. If native setup fails, `NewSurface` returns an error and
-  the web app continues running. A backend error from `Present` closes that
-  surface. Closing the window releases all surfaces.
+- A renderer belongs to one window at a time. Its methods are safe to call
+  from a handler or worker goroutine. If native setup fails, `NewSurface`
+  returns an error and the web app continues running. A backend error from
+  `Present` closes that surface. Closing the window releases all surfaces.
 
 ### Video
 
@@ -437,3 +641,14 @@ go tool appbundle -name App -id com.example.app -description "..." -company "...
   per-monitor-v2 DPI manifest, version info — is generated next to the main
   package for the duration of the build and removed afterwards. Note that a
   plain `go build` without the tool yields an exe without icon or manifest.
+
+## Testing
+
+Run `go test ./...` for the standard suite. Windows runs real WebView2
+tests as part of that command. On macOS run the native AppKit and WebKit
+tests from a logged-in desktop session. They open temporary windows and
+register a shortcut. Use `-short` to skip the deliberately unresponsive page.
+
+```sh
+go test -tags=shell_live -count=1 ./livetest
+```

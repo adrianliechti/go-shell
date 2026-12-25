@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image/png"
 )
 
@@ -32,13 +33,19 @@ type TrayOptions struct {
 	// Height sets html { height: 100% }. Longer pages scroll.
 	Width  int
 	Height int
-}
 
-func (t *TrayOptions) icon() []byte {
-	if t == nil {
-		return nil
-	}
-	return t.Icon
+	// OnClick replaces the popover: a click on the icon calls it, on a goroutine
+	// of its own, and no popover or page is created. The app decides what the
+	// click does, usually ShowWindow.
+	OnClick func()
+
+	// Menu is a native menu that a right click on the icon opens, with
+	// OnMenuCommand receiving the chosen item's Command on a goroutine of its
+	// own, in order. Only Title, Command, Disabled and Separator count; every
+	// other item needs a Title and a Command. Without a Menu a right click does
+	// what a left click does. SetTrayMenu replaces it while the app runs.
+	Menu          []MenuItem
+	OnMenuCommand func(command string)
 }
 
 func (t *TrayOptions) validate() error {
@@ -54,6 +61,18 @@ func (t *TrayOptions) validate() error {
 		return errors.New("shell: Tray.Icon must be a PNG")
 	}
 
+	if (t.OnClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !desktopSupported {
+		return errors.ErrUnsupported
+	}
+
+	if err := validateTrayMenu(t.Menu); err != nil {
+		return err
+	}
+
+	if err := t.checkMenuReceiver(t.Menu); err != nil {
+		return err
+	}
+
 	if t.Width <= 0 {
 		t.Width = 360
 	}
@@ -65,18 +84,62 @@ func (t *TrayOptions) validate() error {
 	return nil
 }
 
-// ShowWindow brings a non-auxiliary window to the front, or opens one at
-// the start address with params added to its query when none is open. It
-// closes the tray popover. Params only apply to a window it opens; to change what an
-// open window shows, tell its page over the app's own connection. Like
+func (t *TrayOptions) checkMenuReceiver(items []MenuItem) error {
+	if t == nil {
+		return errors.New("shell: the app has no tray icon")
+	}
+	if len(items) > 0 && t.OnMenuCommand == nil {
+		return errors.New("shell: Tray.Menu needs Tray.OnMenuCommand to receive the chosen command")
+	}
+	return nil
+}
+
+// validateTrayMenu checks what the tray needs of a menu: items that can be
+// told apart by their command, since an empty command means "dismissed".
+func validateTrayMenu(items []MenuItem) error {
+	for i, item := range items {
+		if item.Separator {
+			continue
+		}
+
+		if item.Title == "" || item.Command == "" {
+			return fmt.Errorf("shell: tray menu item %d needs a Title and a Command", i)
+		}
+	}
+
+	return nil
+}
+
+// SetTrayMenu replaces the tray icon's menu while the app runs, for example to
+// show or hide an item. The menu is a Tray.Menu with the same rules. Like
 // NewWindow it must be called while Run is active and never from the main
-// goroutine.
+// goroutine; it needs Tray.OnMenuCommand to have been set.
+func SetTrayMenu(items []MenuItem) error {
+	if !desktopSupported {
+		return errors.ErrUnsupported
+	}
+
+	if !running.Load() {
+		return errWindowNotRunning
+	}
+
+	if err := validateTrayMenu(items); err != nil {
+		return err
+	}
+
+	return setTrayMenu(append([]MenuItem(nil), items...))
+}
+
+// ShowWindow raises a main window, skipping auxiliary and floating windows.
+// If none is open it creates one at the start address with params added to
+// its query. Existing pages keep their address. It closes the tray popover.
+// Call it from a worker goroutine while Run is active.
 func ShowWindow(params map[string]string) error {
 	if !running.Load() {
 		return errWindowNotRunning
 	}
 
-	return showWindow(params)
+	return requestWindow(&windowHooks{WindowOptions: WindowOptions{Params: params}}, true)
 }
 
 // Quit ends the app as if the user had quit it: the windows close, OnShutdown

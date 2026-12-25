@@ -59,6 +59,12 @@ func (a *winApp) showContextMenu(items []MenuItem) string {
 		owner = sw.hwnd
 	}
 
+	return trackMenu(owner, items)
+}
+
+// trackMenu shows the items at the pointer, owned by owner, and returns the
+// chosen item's command, or "" when the user dismissed the menu.
+func trackMenu(owner uintptr, items []MenuItem) string {
 	menu, _, _ := procCreatePopupMenu.Call()
 	if menu == 0 {
 		return ""

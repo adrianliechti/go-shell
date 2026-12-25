@@ -225,12 +225,6 @@ func TestWindowURLRefusesTheToken(t *testing.T) {
 	}
 }
 
-func TestNewWindowNeedsTheShellRunning(t *testing.T) {
-	if err := NewWindow(nil); err == nil {
-		t.Fatal("NewWindow opened a window before Run")
-	}
-}
-
 func TestProtectKeepsTheParamsOfANewWindow(t *testing.T) {
 	secret, err := token()
 
@@ -271,16 +265,6 @@ func TestProtectKeepsTheParamsOfANewWindow(t *testing.T) {
 	}
 }
 
-func TestOpenWindowNeedsTheShellRunning(t *testing.T) {
-	var r Renderer
-	if err := OpenWindow(WindowOptions{Renderer: &r}); err == nil {
-		t.Fatal("OpenWindow opened a window before Run")
-	}
-	if err := r.claim(); err != nil {
-		t.Fatalf("OpenWindow kept the renderer of a window it did not open: %v", err)
-	}
-}
-
 func TestRendererServesOneWindowAtATime(t *testing.T) {
 	var r Renderer
 	if err := r.claim(); err != nil {
@@ -303,7 +287,7 @@ func TestWindowHooksRunOnceWhenTheWindowCloses(t *testing.T) {
 	d := new(testDevice)
 	r.attach(d, nil)
 	closed := make(chan struct{}, 2)
-	hooks := &windowHooks{renderer: &r, onClose: func() { closed <- struct{}{} }}
+	hooks := &windowHooks{WindowOptions: WindowOptions{Renderer: &r, OnClose: func() { closed <- struct{}{} }}}
 	hooks.closed()
 	hooks.closed()
 	<-closed
@@ -320,9 +304,6 @@ func TestWindowHooksRunOnceWhenTheWindowCloses(t *testing.T) {
 	}
 	var none *windowHooks
 	none.closed() // a window without hooks
-	if !none.empty() || !(&windowHooks{}).empty() {
-		t.Fatal("hooks without renderer or callback are not empty")
-	}
 }
 
 func TestShowContextMenuValidatesItems(t *testing.T) {

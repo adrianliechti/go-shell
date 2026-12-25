@@ -42,6 +42,7 @@ const (
 	wmClose         = 0x0010
 	wmContextMenu   = 0x007B
 	wmDisplayChange = 0x007E
+	spiSetWorkArea  = 0x002F // wParam of the WM_SETTINGCHANGE that follows a taskbar move
 	wmNCDestroy     = 0x0082
 	wmApp           = 0x8000 // go-webview2's Dispatch posts it to the thread
 	wmShellWake     = wmApp + 0x40
@@ -112,6 +113,24 @@ type winApp struct {
 	created  int // web views created, to explain a missing runtime only once
 	creating int // window creations in progress; window requests wait for them
 	stopping bool
+
+	displayEvents callbacks // Options.OnDisplaysChanged, in order, off the main thread
+	systemEvents  callbacks // Options.OnSystemEvent, likewise
+
+	// The tray's native menu and the app's reactions to it, in order and off the
+	// main thread.
+	trayMenu   []MenuItem
+	trayEvents callbacks
+	menuOpen   bool
+
+	// chooseMenu shows a menu and returns the chosen command; trackMenu unless a
+	// test replaces it.
+	chooseMenu func(owner uintptr, items []MenuItem) string
+
+	// Global shortcuts by id, and the app's reactions to them, in order and off
+	// the main thread.
+	hotkeys      map[int]func()
+	hotkeyEvents callbacks
 }
 
 func moduleHandle() uintptr {
@@ -150,15 +169,7 @@ func appWindow() uintptr {
 	return mainQueue.hwnd
 }
 
-func newWindow(params map[string]string, hooks *windowHooks) error {
-	return requestWindow(params, false, hooks)
-}
-
-func showWindow(params map[string]string) error {
-	return requestWindow(params, true, nil)
-}
-
-func requestWindow(params map[string]string, show bool, hooks *windowHooks) error {
+func requestWindow(hooks *windowHooks, show bool) error {
 	mainQueue.Lock()
 	hwnd := mainQueue.hwnd
 	if hwnd == 0 {
@@ -166,7 +177,7 @@ func requestWindow(params map[string]string, show bool, hooks *windowHooks) erro
 		return errWindowNotRunning
 	}
 
-	address, err := windowURL(mainQueue.startURL, params)
+	address, err := hooks.address(mainQueue.startURL)
 	if err != nil {
 		mainQueue.Unlock()
 		return err
@@ -220,6 +231,13 @@ func (a *winApp) start() error {
 	)
 	if hwnd == 0 {
 		return fmt.Errorf("shell: create app window: %w", err)
+	}
+
+	if a.opts.OnSystemEvent != nil {
+		if r, _, err := procWTSRegisterSessionNotification.Call(hwnd, notifyForThisSession); r == 0 {
+			procDestroyWindow.Call(hwnd)
+			return fmt.Errorf("shell: watch session changes: %w", err)
+		}
 	}
 
 	a.hwnd = hwnd
@@ -354,13 +372,29 @@ func (a *winApp) handleRequest(r windowRequest) error {
 }
 
 // showTarget skips auxiliary windows for ShowWindow and OS links. They still
-// receive commands and dialogs when in front.
+// receive commands and dialogs when in front. Floating windows are shown by
+// the app that placed them.
 func (a *winApp) showTarget() *shellWindow {
-	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.auxiliary {
+	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.auxiliary && !sw.floating {
 		return sw
 	}
 	for i := len(a.windows) - 1; i >= 0; i-- {
-		if sw := a.windows[i]; !sw.closed && !sw.auxiliary {
+		if sw := a.windows[i]; !sw.closed && !sw.auxiliary && !sw.floating {
+			return sw
+		}
+	}
+	return nil
+}
+
+// referenceWindow is the window a new ordinary window is placed relative to:
+// the one in front, or the newest, never a floating one, which sits wherever
+// the app put it.
+func (a *winApp) referenceWindow() *shellWindow {
+	if sw := a.frontWindow(); sw != nil && !sw.closed && !sw.floating {
+		return sw
+	}
+	for i := len(a.windows) - 1; i >= 0; i-- {
+		if sw := a.windows[i]; !sw.closed && !sw.floating {
 			return sw
 		}
 	}
@@ -416,12 +450,35 @@ func (a *winApp) finish() {
 		a.popover.window.close()
 	}
 
+	if a.opts.OnSystemEvent != nil {
+		procWTSUnRegisterSessionNotification.Call(a.hwnd)
+	}
+
 	procDestroyWindow.Call(a.hwnd)
 	theApp = nil
 }
 
 func appWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 	if a := theApp; a != nil && hwnd == a.hwnd {
+		if a.opts.OnDisplaysChanged != nil && (msg == wmDisplayChange || (msg == wmSettingChange && wp == spiSetWorkArea)) {
+			a.displayEvents.post(a.opts.OnDisplaysChanged)
+		}
+
+		if msg == wmHotkey {
+			a.hotkey(int(wp))
+			return 0
+		}
+
+		if handle := a.opts.OnSystemEvent; handle != nil {
+			if event, ok := systemEventFor(msg, wp, lp); ok {
+				a.systemEvents.post(func() { handle(event) })
+
+				if msg == wmPowerBroadcast {
+					return 1 // TRUE: the broadcast is granted
+				}
+			}
+		}
+
 		switch {
 		case msg == wmCopyData && a.opts.instance != "":
 			return a.receiveBrowserURLs((*copyData)(unsafe.Pointer(lp)))

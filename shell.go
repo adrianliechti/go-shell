@@ -1,20 +1,15 @@
-// Package shell opens a native desktop window hosting the platform web view
-// (WKWebView on macOS, WebView2 on Windows 11) — a minimal shell for local
-// web apps.
-//
-// It is intentionally small: a window — more of them with NewWindow or
-// OpenWindow — with narrowly scoped events for native shell commands, window
-// dragging and context menus (ShowContextMenu). The
-// hosted app otherwise talks to its backend over HTTP and WebSocket. Links
+// Package shell hosts Go web apps in WKWebView on macOS and WebView2 on
+// Windows 11. A page talks to its backend over HTTP and WebSocket. Links
 // leaving the app's origin open in the default browser.
 //
-// Serve an http.Handler in a window:
+// Call [Run] on the main goroutine with a handler or an existing URL.
 //
 //	shell.Run(shell.Options{Title: "App", Handler: mux})
-//
-// or point the window at an already-running URL:
-//
 //	shell.Run(shell.Options{Title: "App", URL: "http://127.0.0.1:8080"})
+//
+// Use [NewWindow] from a worker goroutine to open another window or
+// [ShowWindow] to bring an existing main window forward. [TrayOptions]
+// keeps the app running between windows.
 package shell
 
 import (
@@ -26,9 +21,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
+	"os"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -50,7 +44,7 @@ type Options struct {
 
 	// Renderer enables native RGBA surfaces above the initial web view.
 	// Leave nil for a web-only window. Further windows get their own with
-	// OpenWindow.
+	// NewWindow.
 	Renderer *Renderer
 
 	// OnOpenURLs receives HTTP, HTTPS and local HTML file URLs opened by
@@ -58,7 +52,7 @@ type Options struct {
 	// shell raises a non-auxiliary window and uses its OnOpenURLs callback
 	// if set, otherwise this one. It also calls this one if no main window
 	// is left. Calls are on the main thread, in order. Queue the URLs and
-	// return promptly. Start a goroutine to call OpenWindow or a dialog.
+	// return promptly. Start a goroutine to call NewWindow or a dialog.
 	OnOpenURLs func(urls []string)
 
 	// OnClose runs on its own goroutine when the initial window closes,
@@ -110,8 +104,8 @@ type Options struct {
 	// with the mouse wheel.
 	ZoomCommands bool
 
-	// Tray adds an icon to the macOS menu bar or the Windows notification
-	// area that opens a popover with one of the app's pages. With a tray the
+	// Tray adds an icon to the macOS menu bar or Windows notification area.
+	// It opens a popover or calls Tray.OnClick. With a tray the
 	// app keeps running after its last window closes, until the user quits it
 	// or the app calls Quit.
 	Tray *TrayOptions
@@ -121,6 +115,47 @@ type Options struct {
 	// with Renderer, which belongs to the initial window.
 	Hidden bool
 
+	// OnDisplaysChanged runs when a display is added, removed, rearranged or
+	// changes its resolution or work area. Read the new layout with Displays.
+	// Calls run one at a time on a goroutine of their own.
+	OnDisplaysChanged func()
+
+	// OnSystemEvent runs when the theme changes, the session is locked,
+	// unlocked, connected or disconnected, or the machine suspends or resumes.
+	// Calls run one at a time, in order, on a goroutine of their own. On
+	// macOS lock notifications are best effort and session changes refer
+	// to the active user session.
+	OnSystemEvent func(SystemEvent)
+
+	// OnPageEvent reports what happens to the page of a window: loaded, failed
+	// to load, crashed, unresponsive. OnConsole receives what pages write to their
+	// console and the exceptions they do not catch; the text is the page's, so
+	// treat it as untrusted. Both apply to every window that sets no handler of
+	// its own in WindowOptions, run one call at a time and in order on a goroutine
+	// of their own per window.
+	OnPageEvent func(PageEvent)
+	OnConsole   func(ConsoleMessage)
+
+	// SingleInstance makes the app run once per user session. It is a name for
+	// the app, such as "com.example.app". A second copy started while the first
+	// runs sends its command-line arguments to the first, and Run returns
+	// ErrAlreadyRunning in the second copy, which should then exit.
+	SingleInstance string
+
+	// OnSecondInstance receives the arguments (os.Args[1:]) of each copy that
+	// was started and turned away. It runs on a goroutine of its own, one call at
+	// a time and in order, once the first window is open, so it may call
+	// ShowWindow. It is for the app's own use of the arguments: they come from any
+	// process of the same user, so treat them as untrusted input.
+	OnSecondInstance func(args []string)
+
+	// AppUserModelID names the app for the taskbar: the buttons of its windows
+	// group under it, and a pinned shortcut, notifications and jump lists find
+	// it. Use the ID of the app's Start menu shortcut, in the form
+	// "Company.Product" with at most 128 characters and no spaces. macOS
+	// validates this option but uses the bundle identifier for app identity.
+	AppUserModelID string
+
 	shutdown func()
 
 	// trayURL is the popover's address: the start address with Tray.Params.
@@ -128,6 +163,7 @@ type Options struct {
 
 	// instance is the Windows activation target reserved by RunBrowser.
 	instance string
+	single   *singleInstance
 }
 
 func (opts *Options) prepareShutdown() {
@@ -171,19 +207,44 @@ func Run(opts Options) error {
 		return errors.New("shell: Hidden requires Tray")
 	}
 
+	if !desktopSupported && (opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
+		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "") {
+		return errors.ErrUnsupported
+	}
+
+	if opts.AppUserModelID != "" {
+		if err := validateAppUserModelID(opts.AppUserModelID); err != nil {
+			return err
+		}
+	}
+
+	if opts.SingleInstance != "" || opts.OnSecondInstance != nil {
+		if opts.SingleInstance == "" {
+			return errors.New("shell: OnSecondInstance needs SingleInstance")
+		}
+
+		if len(opts.SingleInstance) > 200 {
+			return errors.New("shell: SingleInstance is longer than 200 characters")
+		}
+
+		single, err := acquireSingleInstance(opts.SingleInstance, os.Args[1:], opts.OnSecondInstance)
+		if err != nil {
+			return err
+		}
+
+		opts.single = single
+		defer single.close()
+	}
+
 	if opts.Hidden && opts.Renderer != nil {
 		return errors.New("shell: Renderer requires the initial window, which Hidden omits")
 	}
 
-	if opts.Renderer != nil {
-		if err := opts.Renderer.claim(); err != nil {
-			return err
-		}
-
-		// The initial window releases it when it closes; this covers a window
-		// that never opened.
-		defer opts.Renderer.detach()
+	if err := opts.Renderer.claim(); err != nil {
+		return err
 	}
+	// Cover errors before the initial window can take ownership.
+	defer opts.Renderer.detach()
 
 	var serveErr chan error
 
@@ -257,144 +318,14 @@ func Run(opts Options) error {
 	return nil
 }
 
+const desktopSupported = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
 var running atomic.Bool
 
 var errWindowNotRunning = errors.New("shell: window is not running")
 
 // tokenParam carries the per-run token on a window's first navigation.
 const tokenParam = "shell_token"
-
-// NewWindow opens another window of the running app. The window loads the
-// address the first one opened — Options.URL, or the Handler's root — with
-// params added to its query. Supplied keys replace existing values. The shell
-// reserves shell_token. NewWindow returns when the native window opens, or
-// returns an error if the app is shutting down. Like PickFolder, it must be
-// called while Run is active and never from the main goroutine.
-func NewWindow(params map[string]string) error {
-	return OpenWindow(WindowOptions{Params: params})
-}
-
-// WindowOptions configures a window that OpenWindow opens.
-type WindowOptions struct {
-	// Params are added to the query of the app's address, as NewWindow
-	// adds them.
-	Params map[string]string
-
-	// Auxiliary keeps this window separate from the main windows of the
-	// app. ShowWindow and OS link delivery skip auxiliary windows.
-	// They still receive their own menu commands and dialogs as usual.
-	Auxiliary bool
-
-	// Renderer enables native surfaces above this window's web view, as
-	// Options.Renderer does for the initial window. A Renderer serves one
-	// open window at a time.
-	Renderer *Renderer
-
-	// OnOpenURLs overrides Options.OnOpenURLs when this window is chosen
-	// to open a link. Set Options.OnOpenURLs to enable link delivery.
-	OnOpenURLs func(urls []string)
-
-	// OnClose runs on a goroutine of its own after the window closed, to
-	// release what the app keeps for the window.
-	OnClose func()
-}
-
-// OpenWindow opens another window of the running app, like NewWindow, with
-// its own renderer and close callback. The renderer is attached before the
-// page loads, so the page's requests can create surfaces. OpenWindow must be
-// called while Run is active and never from the main goroutine.
-func OpenWindow(opts WindowOptions) error {
-	if !running.Load() {
-		return errWindowNotRunning
-	}
-
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary}
-	if w.renderer != nil {
-		if err := w.renderer.claim(); err != nil {
-			return err
-		}
-	}
-
-	// Either the window opened, and its hooks run when it closes, or it did
-	// not, and the renderer is free again.
-	if err := newWindow(opts.Params, w); err != nil {
-		if w.renderer != nil {
-			w.renderer.detach()
-		}
-
-		return err
-	}
-
-	return nil
-}
-
-// windowHooks is what the Go side keeps of an open window.
-type windowHooks struct {
-	renderer   *Renderer
-	onClose    func()
-	onOpenURLs func([]string)
-	auxiliary  bool
-	once       sync.Once
-}
-
-func (w *windowHooks) empty() bool {
-	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil)
-}
-
-// closed releases the window's renderer and runs its callback, once, when
-// the window that opened with them closes.
-func (w *windowHooks) closed() {
-	if w == nil {
-		return
-	}
-
-	w.once.Do(func() {
-		if w.renderer != nil {
-			w.renderer.detach()
-		}
-
-		if w.onClose != nil {
-			go w.onClose()
-		}
-	})
-}
-
-// windowURL adds params to the query of the start address.
-func windowURL(start string, params map[string]string) (string, error) {
-	if len(params) == 0 {
-		return start, nil
-	}
-	if _, reserved := params[tokenParam]; reserved {
-		return "", fmt.Errorf("shell: %s is reserved", tokenParam)
-	}
-
-	u, err := url.Parse(start)
-
-	if err != nil {
-		return "", err
-	}
-
-	// Keep existing fields verbatim, including values with literal semicolons
-	// and repeated keys. Decode only the keys we need to compare.
-	var fields []string
-	if u.RawQuery != "" {
-		for field := range strings.SplitSeq(u.RawQuery, "&") {
-			rawKey, _, _ := strings.Cut(field, "=")
-			key, err := url.QueryUnescape(rawKey)
-			if _, replaced := params[key]; err != nil || !replaced {
-				fields = append(fields, field)
-			}
-		}
-	}
-
-	added := url.Values{}
-	for key, value := range params {
-		added.Set(key, value)
-	}
-
-	u.RawQuery = strings.Join(append(fields, added.Encode()), "&")
-	return u.String(), nil
-}
 
 func token() (string, error) {
 	b := make([]byte, 32)

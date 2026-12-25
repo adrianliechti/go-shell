@@ -39,6 +39,12 @@ const (
 var errNoWebView2 = errors.New("failed to create a WebView2 window (is the WebView2 runtime installed?)")
 
 func run(opts Options) error {
+	if opts.AppUserModelID != "" {
+		if err := setAppUserModelID(opts.AppUserModelID); err != nil {
+			return err
+		}
+	}
+
 	base, err := url.Parse(opts.URL)
 	if err != nil {
 		return fmt.Errorf("shell: invalid URL: %w", err)
@@ -66,13 +72,12 @@ func run(opts Options) error {
 	}
 
 	if !opts.Hidden {
-		hooks := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose}
-
-		if _, err := a.openWindow(opts.URL, hooks); err != nil {
+		if _, err := a.openWindow(opts.URL, initialWindow(opts)); err != nil {
 			return err
 		}
 	}
 
+	opts.single.ready()
 	a.loop()
 	return nil
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // Renderer connects native drawing surfaces to one window: the initial
-// window of Run (Options.Renderer) or one that OpenWindow opens
+// window of Run (Options.Renderer) or one that NewWindow opens
 // (WindowOptions.Renderer). Pass a pointer to a zero value. It serves one
 // open window at a time; once that window closes, it can serve another.
 // Methods are safe to call from any goroutine. A Renderer must not be
@@ -91,8 +91,12 @@ var ErrSurfaceClosed = errors.New("shell: surface closed")
 
 var errRendererInUse = errors.New("shell: the renderer belongs to another window")
 
-// claim reserves r for a window that is opening. detach releases it.
+// claim reserves r for a window that is opening. Both claim and detach
+// accept nil for windows without native surfaces.
 func (r *Renderer) claim() error {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.claimed {
@@ -114,6 +118,9 @@ func (r *Renderer) attach(d renderDevice, err error) {
 }
 
 func (r *Renderer) detach() {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for s := range r.surfaces {

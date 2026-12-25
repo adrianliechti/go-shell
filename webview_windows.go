@@ -4,6 +4,7 @@ package shell
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"unsafe"
@@ -99,4 +100,82 @@ func closeWebView(c *edge.Chromium) {
 	if controller := controllerObject(c); controller != nil {
 		controller.call(controllerClose)
 	}
+}
+
+// configureWebView holds one reference to the core until all of the window's
+// subscriptions have been removed. The caller tears them down on any error.
+func (sw *shellWindow) configureWebView(spec windowSpec) error {
+	core, err := webViewCore(sw.view)
+	if err != nil {
+		return err
+	}
+	sw.cleanup = append(sw.cleanup, func() { core.call(comRelease) })
+	if spec.External || sw.app.opts.ZoomCommands {
+		if err := configureWebSettings(core, spec.External); err != nil {
+			return err
+		}
+	}
+
+	var stop func()
+	if spec.External {
+		// Override the wrapper's default clipboard grant. An external site
+		// never gets an app binding, even for the initial window reveal.
+		sw.chromium.SetGlobalPermission(edge.CoreWebView2PermissionStateDeny)
+		reveal := sw.reveal
+		sw.chromium.NavigationCompletedCallback = func(*edge.ICoreWebView2, *edge.ICoreWebView2NavigationCompletedEventArgs) {
+			reveal.reveal()
+		}
+		stop, err = subscribeNavigationAllowing(core, sw.external.allow, dispatch, sw.view.Navigate, func(raw string) {
+			if u, err := validateExternalURL(raw); err == nil {
+				openExternalURL(u.String())
+			}
+		})
+	} else {
+		stop, err = subscribePermissions(core, sw.app.base, spec.Microphone)
+		if err != nil {
+			return err
+		}
+		sw.cleanup = append(sw.cleanup, stop)
+		stop, err = subscribeNavigation(core, sw.app.base, dispatch, sw.view.Navigate, openExternalURL)
+	}
+	if err != nil {
+		return err
+	}
+	sw.cleanup = append(sw.cleanup, stop)
+
+	if spec.OnPageEvent != nil || spec.OnConsole != nil {
+		stop, err = subscribeLifecycle(core, spec.OnPageEvent, spec.OnConsole)
+		if err != nil {
+			return err
+		}
+		sw.cleanup = append(sw.cleanup, stop)
+	}
+	return nil
+}
+
+// Use HRESULTs for settings, as for the event subscriptions. The wrapper
+// checks GetLastError, which COM setters do not have to update.
+func configureWebSettings(core *comObject, external bool) error {
+	const (
+		coreGetSettings                  = 3
+		settingsPutIsWebMessageEnabled   = 6
+		settingsPutAreHostObjectsAllowed = 16
+		settingsPutIsZoomControlEnabled  = 18
+	)
+	var settings *comObject
+	if hr := core.call(coreGetSettings, uintptr(unsafe.Pointer(&settings))); int32(hr) < 0 || settings == nil {
+		return fmt.Errorf("get WebView2 settings: HRESULT %#x", uint32(hr))
+	}
+	defer settings.call(comRelease)
+	if external {
+		if hr := settings.call(settingsPutIsWebMessageEnabled, 0); int32(hr) < 0 {
+			return fmt.Errorf("disable web messages: HRESULT %#x", uint32(hr))
+		}
+		if hr := settings.call(settingsPutAreHostObjectsAllowed, 0); int32(hr) < 0 {
+			return fmt.Errorf("disable host objects: HRESULT %#x", uint32(hr))
+		}
+	} else if hr := settings.call(settingsPutIsZoomControlEnabled, 0); int32(hr) < 0 {
+		return fmt.Errorf("disable browser zoom: HRESULT %#x", uint32(hr))
+	}
+	return nil
 }
