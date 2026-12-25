@@ -1,19 +1,20 @@
 package shell
 
-// Point is a position in screen pixels, in the space of Rect.
+// Point is a position in the same screen coordinates as Rect.
 type Point struct {
 	X, Y int
 }
 
-// Display is one monitor, in the same screen pixels as Window.Bounds, so a
+// Display is one monitor, in the same coordinates as Window.Bounds, so a
 // window's rectangle can be compared with it directly.
 type Display struct {
-	// Bounds is the whole display; WorkArea is what the taskbar leaves of it.
+	// Bounds covers the whole display. WorkArea excludes space reserved for
+	// the taskbar, menu bar or Dock.
 	Bounds   Rect
 	WorkArea Rect
 
-	// Scale is the display's DPI over 96: 1.5 for a display set to 150%. It is
-	// 1 for a process that Windows does not treat as per-monitor DPI aware.
+	// Scale is the backing scale on macOS (typically 2 for Retina) or the
+	// effective DPI divided by 96 on Windows (1.5 at 150%).
 	Scale float64
 
 	// Primary is the display that holds the origin of the screen space.
@@ -21,8 +22,7 @@ type Display struct {
 }
 
 // Displays lists the connected displays, the primary one included. It can be
-// called from any goroutine, also before Run. Windows only: elsewhere it
-// returns errors.ErrUnsupported.
+// called from any goroutine, including before Run.
 func Displays() ([]Display, error) {
 	return listDisplays()
 }

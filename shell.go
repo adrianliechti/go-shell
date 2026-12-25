@@ -123,9 +123,8 @@ type Options struct {
 	Hidden bool
 
 	// OnDisplaysChanged runs when a display is added, removed, rearranged or
-	// changes its resolution, or when the taskbar changes a work area. Read
-	// the new layout with Displays. It runs one call at a time on a goroutine
-	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
+	// changes its resolution or work area. Read the new layout with Displays.
+	// Calls run one at a time on a goroutine of their own.
 	OnDisplaysChanged func()
 
 	// OnSystemEvent runs when the theme changes, the session is locked,
@@ -373,17 +372,14 @@ type WindowOptions struct {
 	// HideOnClose hides the window when the user closes it, instead of
 	// destroying it; Window.Show brings it back with its page intact. The app
 	// keeps running while such a window exists, until Quit or Window.Close.
-	// Windows only: elsewhere OpenWindow and CreateWindow return
-	// errors.ErrUnsupported.
 	HideOnClose bool
 
 	// OnFocusChange runs when the window gains or loses the keyboard focus,
-	// in order, on a goroutine of its own. Windows only, like HideOnClose.
+	// in order, on a goroutine of its own.
 	OnFocusChange func(focused bool)
 
 	// The options below shape this window alone. Zero values keep the app's
-	// (Options). They are Windows only, like HideOnClose: elsewhere OpenWindow
-	// and CreateWindow return errors.ErrUnsupported when one is set.
+	// defaults from Options.
 
 	// Title replaces Options.Title in this window's title bar.
 	Title string
@@ -411,7 +407,7 @@ type WindowOptions struct {
 	Microphone bool
 
 	// KeepInWorkArea keeps the window inside the work area (the display minus
-	// the taskbar) of the display under the pointer while the user drags it.
+	// the taskbar, menu bar or Dock) under the pointer during a user drag.
 	// WorkAreaInsets are margins of the window, such as a transparent shadow,
 	// that may reach beyond the edge. Window.SetBounds is not limited.
 	KeepInWorkArea bool
@@ -442,7 +438,9 @@ type WindowOptions struct {
 	// AlwaysOnTop keeps the window above ordinary windows.
 	AlwaysOnTop bool
 
-	// SkipTaskbar keeps the window out of the taskbar and Alt+Tab.
+	// SkipTaskbar excludes this window from the taskbar and Alt+Tab on
+	// Windows, or the Window menu and window cycling on macOS. The Dock
+	// and Command+Tab represent the whole app on macOS.
 	SkipTaskbar bool
 
 	// NoActivate means the window never takes the keyboard focus from the app

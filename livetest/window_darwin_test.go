@@ -1,0 +1,215 @@
+//go:build darwin && shell_live
+
+package livetest
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	shell "github.com/adrianliechti/go-shell"
+)
+
+var (
+	requests     = make(chan string, 64)
+	secondLaunch = make(chan []string, 1)
+	instanceName = fmt.Sprintf("go-shell.livetest.%d", os.Getpid())
+)
+
+// Run the real AppKit loop on the process's main thread. A hidden tray app
+// keeps it alive between tests and provides a bootstrapped loopback session.
+func TestMain(m *testing.M) {
+	if id := os.Getenv("GO_SHELL_SECOND_LAUNCH"); id != "" {
+		err := shell.Run(shell.Options{Title: "Second", URL: "http://127.0.0.1:1", SingleInstance: id})
+		if err != shell.ErrAlreadyRunning {
+			fmt.Fprintln(os.Stderr, "second launch:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 36, 36))); err != nil {
+		panic(err)
+	}
+	code := make(chan int, 1)
+	go func() {
+		select {
+		case <-requests:
+		case <-time.After(30 * time.Second):
+			fmt.Fprintln(os.Stderr, "WebKit did not load the tray page")
+			os.Exit(1)
+		}
+		code <- m.Run()
+		shell.Quit()
+	}()
+
+	err := shell.Run(shell.Options{
+		Title: "go-shell live tests", Hidden: true,
+		Tray:           &shell.TrayOptions{Icon: icon.Bytes()},
+		SingleInstance: instanceName, OnSecondInstance: func(args []string) { secondLaunch <- args },
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if r.URL.Path == "/favicon.ico" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			requests <- r.URL.RequestURI()
+			fmt.Fprint(w, `<!doctype html><title>live</title><script>console.info("loaded", location.pathname)</script>`)
+		}),
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Run:", err)
+		os.Exit(1)
+	}
+	os.Exit(<-code)
+}
+
+func create(t *testing.T, opts shell.WindowOptions) *shell.Window {
+	t.Helper()
+	w, err := shell.CreateWindow(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return w
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for a native event")
+		panic("unreachable")
+	}
+}
+
+func TestWindow(t *testing.T) {
+	closed := make(chan struct{})
+	w := create(t, shell.WindowOptions{
+		Title: "Panel", Path: "/settings", Params: map[string]string{"tab": "audio"},
+		Width: 360, Height: 220, Hidden: true, HideOnClose: true,
+		Frameless: true, Transparent: true, AlwaysOnTop: true, NoActivate: true, SkipTaskbar: true,
+		OnClose: func() { close(closed) },
+	})
+	if w.Handle() == 0 || w.Visible() {
+		t.Fatalf("hidden window handle = %x, visible = %t", w.Handle(), w.Visible())
+	}
+	for got := receive(t, requests); got != "/settings?tab=audio"; got = receive(t, requests) {
+		t.Logf("other request %s", got)
+	}
+	r := shell.Rect{X: 100, Y: 150, Width: 320, Height: 180}
+	if err := w.SetBounds(r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.Bounds(); err != nil || got != r || w.Visible() {
+		t.Fatalf("hidden bounds = %+v, %v, want %+v", got, err, r)
+	}
+	if err := w.SetInteractiveRegions([]shell.Rect{{Width: 30, Height: 30}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetClickThrough(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ShowInactive(); err != nil || !w.Visible() {
+		t.Fatalf("ShowInactive: %v, visible = %t", err, w.Visible())
+	}
+	if err := w.Hide(); err != nil || w.Visible() {
+		t.Fatalf("Hide: %v, visible = %t", err, w.Visible())
+	}
+	if err := w.Show(); err != nil || !w.Visible() {
+		t.Fatalf("Show: %v, visible = %t", err, w.Visible())
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, closed)
+	if w.Visible() || !errors.Is(w.Show(), shell.ErrWindowClosed) {
+		t.Fatal("closed handle still works")
+	}
+}
+
+func TestExternalWindowIsolation(t *testing.T) {
+	probe := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Cookie"), "shell_session_") || r.URL.Query().Has("shell_token") {
+			t.Error("app credentials reached the external origin")
+		}
+		switch r.URL.Path {
+		case "/probe":
+			probe <- r.URL.RawQuery
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><script>
+				fetch("/probe?shell="+typeof window.shell+"&commands="+typeof window.webkit?.messageHandlers?.shellCommandState)
+			</script>`)
+		}
+	}))
+	defer server.Close()
+
+	w := create(t, shell.WindowOptions{External: true, Hidden: true, Title: "External"})
+	for range 2 {
+		if err := w.Navigate(server.URL); err != nil {
+			t.Fatal(err)
+		}
+		if got := receive(t, probe); got != "shell=undefined&commands=undefined" {
+			t.Fatalf("external page saw %q", got)
+		}
+		if err := w.ShowError("Error", "<b>not markup</b>"); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.ShowLoading("Retry"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSingleInstanceSecondProcess(t *testing.T) {
+	args := []string{"--flag", "with space", "ü漢字"}
+	child := exec.CommandContext(t.Context(), os.Args[0], args...)
+	child.Env = append(os.Environ(), "GO_SHELL_SECOND_LAUNCH="+instanceName)
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("second process: %v %s", err, out)
+	}
+	if got := receive(t, secondLaunch); !slices.Equal(got, args) {
+		t.Fatalf("received %q, want %q", got, args)
+	}
+}
+
+func TestDisplayAndWindowCoordinates(t *testing.T) {
+	p, err := shell.CursorPosition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := shell.DisplayAt(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	displays, err := shell.Displays()
+	if err != nil || !slices.Contains(displays, d) || d.Scale <= 0 {
+		t.Fatalf("display at %+v = %+v, displays = %+v, %v", p, d, displays, err)
+	}
+	w := create(t, shell.WindowOptions{Hidden: true, Width: 320, Height: 180})
+	r := shell.Rect{X: d.WorkArea.X + 30, Y: d.WorkArea.Y + 30, Width: 350, Height: 250}
+	if err := w.SetBounds(r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.Bounds(); err != nil || got != r {
+		t.Fatalf("Bounds = %+v, %v, want %+v", got, err, r)
+	}
+}

@@ -49,13 +49,6 @@ type TrayOptions struct {
 	OnMenuCommand func(command string)
 }
 
-func (t *TrayOptions) icon() []byte {
-	if t == nil {
-		return nil
-	}
-	return t.Icon
-}
-
 func (t *TrayOptions) validate() error {
 	if t == nil {
 		return nil

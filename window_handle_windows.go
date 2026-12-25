@@ -7,8 +7,6 @@ import (
 	"fmt"
 )
 
-const windowHandles = true
-
 // winControl is the Windows side of a Window.
 type winControl struct {
 	sw *shellWindow

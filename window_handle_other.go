@@ -4,8 +4,6 @@ package shell
 
 import "errors"
 
-const windowHandles = false
-
 func setTrayMenu([]MenuItem) error { return errors.ErrUnsupported }
 
 func registerHotkey(accelerator, string, func()) (int, error) { return 0, errors.ErrUnsupported }
