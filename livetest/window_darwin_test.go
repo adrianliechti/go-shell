@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ var (
 	trayCommands   = make(chan string, 8)
 	systemEvents   = make(chan shell.SystemEvent, 64)
 	displayChanges = make(chan struct{}, 64)
-	requests       = make(chan string, 64)
+	settings       = make(chan string, 1)
 	secondLaunch   = make(chan []string, 1)
 	instanceName   = fmt.Sprintf("go-shell.livetest.%d", os.Getpid())
 )
@@ -50,10 +51,12 @@ func TestMain(m *testing.M) {
 		}
 		return
 	}
+	ready := make(chan struct{})
+	loaded := sync.OnceFunc(func() { close(ready) })
 	code := make(chan int, 1)
 	go func() {
 		select {
-		case <-requests:
+		case <-ready:
 		case <-time.After(30 * time.Second):
 			fmt.Fprintln(os.Stderr, "WebKit did not load the tray page")
 			os.Exit(1)
@@ -79,7 +82,10 @@ func TestMain(m *testing.M) {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			requests <- r.URL.RequestURI()
+			loaded()
+			if r.URL.Path == "/settings" {
+				settings <- r.URL.RequestURI()
+			}
 			fmt.Fprint(w, `<!doctype html><title>live</title><script>console.info("loaded", location.pathname)</script>`)
 		}),
 	})
@@ -101,8 +107,8 @@ func TestWindow(t *testing.T) {
 	if w.Handle() == 0 || w.Visible() {
 		t.Fatalf("hidden window handle = %x, visible = %t", w.Handle(), w.Visible())
 	}
-	for got := receive(t, requests); got != "/settings?tab=audio"; got = receive(t, requests) {
-		t.Logf("other request %s", got)
+	if got := receive(t, settings); got != "/settings?tab=audio" {
+		t.Fatalf("settings request = %s", got)
 	}
 	r := shell.Rect{X: 100, Y: 150, Width: 320, Height: 180}
 	if err := w.SetBounds(r); err != nil {
@@ -344,4 +350,46 @@ func clickOnlyApp(icon []byte) error {
 		return err
 	}
 	return <-result
+}
+
+func TestFocusCallbacks(t *testing.T) {
+	changes := make(chan bool, 4)
+	w := create(t, shell.WindowOptions{Hidden: true, OnFocusChange: func(focused bool) {
+		changes <- focused
+	}})
+	focusNotifications(w.Handle())
+	if !receive(t, changes) || receive(t, changes) {
+		t.Fatal("expected a focus event followed by a blur")
+	}
+}
+
+func TestDockBadge(t *testing.T) {
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	panel := create(t, shell.WindowOptions{Hidden: true, SkipTaskbar: true})
+	if err := panel.SetOverlayIcon(icon.Bytes(), "Unread"); err == nil {
+		t.Fatal("SkipTaskbar window installed a Dock badge")
+	}
+
+	first := create(t, shell.WindowOptions{Hidden: true})
+	second := create(t, shell.WindowOptions{Hidden: true})
+	for _, w := range []*shell.Window{first, second} {
+		if err := w.SetOverlayIcon(icon.Bytes(), "Unread"); err != nil || !badgeOwnedBy(w.Handle()) {
+			t.Fatalf("failed to install Dock badge: %v", err)
+		}
+	}
+	if err := first.Close(); err != nil || !badgeOwnedBy(second.Handle()) {
+		t.Fatalf("closing first window lost second window's badge: %v", err)
+	}
+	if err := second.SetOverlayIcon(nil, ""); err != nil || !badgeOwnedBy(0) {
+		t.Fatalf("failed to clear Dock badge: %v", err)
+	}
+	if err := second.SetOverlayIcon(icon.Bytes(), "Unread"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil || !badgeOwnedBy(0) {
+		t.Fatalf("badge outlived its owner: %v", err)
+	}
 }

@@ -3,6 +3,8 @@
 package livetest
 
 import (
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,4 +48,26 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 		t.Fatal("timed out waiting for a native event")
 		panic("unreachable")
 	}
+}
+
+func TestConcurrentWindowClose(t *testing.T) {
+	w := create(t, shell.WindowOptions{Hidden: true})
+	var group sync.WaitGroup
+	start := make(chan struct{})
+	for range 8 {
+		group.Go(func() {
+			<-start
+			if _, err := w.Bounds(); err != nil && !errors.Is(err, shell.ErrWindowClosed) {
+				t.Errorf("Bounds: %v", err)
+			}
+			if err := w.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+			if w.Visible() || w.Handle() != 0 {
+				t.Error("window is still open after Close")
+			}
+		})
+	}
+	close(start)
+	group.Wait()
 }

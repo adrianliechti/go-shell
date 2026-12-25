@@ -37,6 +37,37 @@ static bool checkPanel(uintptr_t handle) {
     });
     return ok;
 }
+
+static void focusNotifications(uintptr_t handle) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center postNotificationName:NSWindowDidBecomeKeyNotification object:window];
+        [center postNotificationName:NSWindowDidResignKeyNotification object:window];
+    });
+}
+
+static bool badgeOwnedBy(uintptr_t handle) {
+    __block bool ok = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        NSView *view = NSApp.dockTile.contentView;
+        if (ShellCurrentApp().badgeOwner.window != window) return;
+        if (!window) {
+            ok = view == nil;
+            return;
+        }
+        for (NSView *badge in view.subviews) {
+            if ([badge isKindOfClass:NSImageView.class] &&
+                [badge.accessibilityLabel isEqualToString:@"Unread"] &&
+                ((NSImageView *)badge).image != nil) {
+                ok = true;
+            }
+        }
+    });
+    return ok;
+}
+
 static int trayAction(bool click) {
     __block int count;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -66,3 +97,7 @@ func userClose(handle uintptr) { C.userClose(C.uintptr_t(handle)) }
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
 
 func trayAction(click bool) int { return int(C.trayAction(C.bool(click))) }
+
+func focusNotifications(handle uintptr) { C.focusNotifications(C.uintptr_t(handle)) }
+
+func badgeOwnedBy(handle uintptr) bool { return bool(C.badgeOwnedBy(C.uintptr_t(handle))) }
