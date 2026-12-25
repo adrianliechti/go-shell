@@ -17,6 +17,8 @@ const (
 	coreCallDevToolsProtocolMethod = 36
 	coreGetDevToolsEventReceiver   = 42
 
+	webErrorOperationCanceled = 14
+
 	completedGetIsSuccess      = 3
 	completedGetWebErrorStatus = 4
 	processFailedGetKind       = 3
@@ -78,9 +80,7 @@ func subscribeLifecycle(core *comObject, onPage func(PageEvent), onConsole func(
 
 func subscribePageEvents(core *comObject, onPage func(PageEvent)) (func(), error) {
 	completed := newWebViewEventHandler(iidNavigationCompleted, func(args *comObject) uintptr {
-		var success int32
-
-		var status int32
+		var success, status int32
 
 		args.call(completedGetIsSuccess, uintptr(unsafe.Pointer(&success)))
 		args.call(completedGetWebErrorStatus, uintptr(unsafe.Pointer(&status)))

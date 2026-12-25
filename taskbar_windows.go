@@ -6,15 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 // App identity and the taskbar button.
 
 var (
 	procSetCurrentProcessExplicitAppUserModelID = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
-	procGetCurrentProcessExplicitAppUserModelID = shell32.NewProc("GetCurrentProcessExplicitAppUserModelID")
 	clsidTaskbarList                            = comGUID{0x56FDF344, 0xFD6D, 0x11d0, [8]byte{0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90}}
 	iidTaskbarList3                             = comGUID{0xEA1AFB91, 0x9E28, 0x4B86, [8]byte{0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF}}
 )
@@ -35,20 +32,6 @@ func setAppUserModelID(id string) error {
 	}
 
 	return nil
-}
-
-// currentAppUserModelID is what the process currently uses, or "" for none.
-func currentAppUserModelID() string {
-	var out *uint16
-
-	hr, _, _ := procGetCurrentProcessExplicitAppUserModelID.Call(uintptr(unsafe.Pointer(&out)))
-	if int32(hr) < 0 || out == nil {
-		return ""
-	}
-
-	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(out)))
-
-	return windows.UTF16PtrToString(out)
 }
 
 // setOverlayIcon puts a small badge over the window's taskbar button, or clears

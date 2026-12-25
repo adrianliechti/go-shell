@@ -42,8 +42,6 @@ const (
 
 	dwmwaCloak = 13
 
-	wmNCCreate = 0x0081
-
 	// webViewClass is the window class go-webview2 registers for its window.
 	webViewClass = "webview"
 

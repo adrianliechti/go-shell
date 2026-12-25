@@ -115,8 +115,6 @@ var webErrorStatusNames = [...]string{
 	"ValidProxyAuthenticationRequired",
 }
 
-const webErrorOperationCanceled = 14
-
 func webErrorStatusName(status int) string {
 	if status >= 0 && status < len(webErrorStatusNames) {
 		return webErrorStatusNames[status]

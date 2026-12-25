@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -406,9 +405,6 @@ func newGoObject(vtbl *uintptr, impl any, iids ...comGUID) *goObject {
 	return o
 }
 
-// com is the object as a COM pointer.
-func (o *goObject) com() *comObject { return (*comObject)(unsafe.Pointer(o)) }
-
 func goQueryInterface(o *goObject, iid *comGUID, out *unsafe.Pointer) uintptr {
 	if out == nil {
 		return ePointer
@@ -452,5 +448,3 @@ func vtable(methods ...any) *uintptr {
 	}
 	return mediaVtable(t)
 }
-
-var errNoMediaFoundation = errors.New("shell: Media Foundation unavailable")
