@@ -139,8 +139,7 @@ type Options struct {
 	// console and the exceptions they do not catch; the text is the page's, so
 	// treat it as untrusted. Both apply to every window that sets no handler of
 	// its own in WindowOptions, run one call at a time and in order on a goroutine
-	// of their own, and are Windows only: elsewhere Run returns
-	// errors.ErrUnsupported.
+	// of their own per window.
 	OnPageEvent func(PageEvent)
 	OnConsole   func(ConsoleMessage)
 

@@ -40,6 +40,11 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (self.closed) return;
+    if ([message.name isEqualToString:@"shellConsole"]) {
+        [self receiveConsoleMessage:message];
+        return;
+    }
     if ([message.name isEqualToString:@"shellTitleBar"]) {
         [self publishTitleBarMetrics];
         return;
@@ -195,6 +200,8 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
     self.closed = YES;
     [self.mouseTimer invalidate];
     self.mouseTimer = nil;
+    [self.responseTimer invalidate];
+    self.responseTimer = nil;
     [self clearBadge];
     if (self.hooks) {
         shellWindowClosed(self.hooks);
@@ -280,7 +287,7 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
 - (void)openOutside:(NSURL *)url {
     // Embedded sites may open ordinary web links, never arbitrary OS handlers.
     if (self.external && (!url.host.length || url.user || url.password ||
-        ![(@[@"http", @"https"]) containsObject:url.scheme.lowercaseString])) return;
+        ![@[@"http", @"https"] containsObject:url.scheme.lowercaseString])) return;
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 

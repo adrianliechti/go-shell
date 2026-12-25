@@ -28,10 +28,10 @@ typedef struct {
 
 typedef struct {
     uintptr_t hooks;
-    const char *url, *title, *loading;
+    const char *url, *title, *loading, *consoleScript;
     int width, height, minWidth, minHeight, maxWidth, maxHeight;
     bool sized, ownTitle, fixed, overlay, microphone;
-    bool auxiliary, hideOnClose, focusEvents, pageEvents, console;
+    bool auxiliary, hideOnClose, focusEvents, pageEvents;
     bool keepInWorkArea, noSavedPlacement;
     ShellInsets insets;
     bool floating, hidden, frameless, transparent, alwaysOnTop, skipTaskbar, noActivate;

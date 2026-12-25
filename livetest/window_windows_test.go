@@ -85,32 +85,6 @@ func send(hwnd uintptr, msg, wparam uintptr) {
 	procSendMessage.Call(hwnd, msg, wparam, 0)
 }
 
-func create(t *testing.T, opts shell.WindowOptions) *shell.Window {
-	t.Helper()
-
-	w, err := shell.CreateWindow(opts)
-	if err != nil {
-		t.Fatalf("CreateWindow: %v", err)
-	}
-
-	t.Cleanup(func() { w.Close() })
-	return w
-}
-
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-
-	for range 200 {
-		if cond() {
-			return
-		}
-
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	t.Fatalf("timed out waiting for %s", what)
-}
-
 func TestCreateWindowReturnsAWorkingHandle(t *testing.T) {
 	w := create(t, shell.WindowOptions{})
 

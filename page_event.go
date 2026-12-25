@@ -17,7 +17,7 @@ const (
 	PageLoaded PageEventKind = iota + 1
 
 	// PageLoadFailed: a page could not be loaded: the server is down, the
-	// connection broke, or the certificate is wrong. Detail names the reason as WebView2 reports it, which is "Unknown" for a refused connection.
+	// connection broke, or the certificate is wrong. Detail names the reason.
 	// A navigation the shell sends to the browser instead is not a failure.
 	PageLoadFailed
 
@@ -25,7 +25,8 @@ const (
 	// nothing useful until the app loads a page again.
 	PageCrashed
 
-	// PageUnresponsive: the page stopped answering; it may recover.
+	// PageUnresponsive indicates a page that stopped responding and may
+	// recover. On macOS the shell checks visible pages with a timed script.
 	PageUnresponsive
 )
 
@@ -51,8 +52,8 @@ type PageEvent struct {
 	// URL is the address of the page, for pages of the web: http and https.
 	URL string
 
-	// Detail says why a load failed, as WebView2 names the reason, such as
-	// "CannotConnect" or "HostNameNotResolved", or which process exited.
+	// Detail describes a failure or a process exit. Load failures use
+	// WebView2 status names or localized WebKit error messages.
 	Detail string
 }
 

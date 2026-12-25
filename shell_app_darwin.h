@@ -88,7 +88,10 @@ extern void shellFocusChanged(uintptr_t ctx, bool focused);
 @property BOOL external;
 @property(strong) NSURL *externalURL;
 @property BOOL pageEvents;
-@property BOOL console;
+@property(strong) NSURL *pageURL;
+@property(strong) NSTimer *responseTimer;
+@property NSTimeInterval waitingSince;
+@property BOOL unresponsive;
 
 @property BOOL clickThrough;
 @property(copy) NSArray<NSValue *> *regions;
@@ -101,6 +104,11 @@ extern void shellFocusChanged(uintptr_t ctx, bool focused);
 - (void)releaseViews;
 - (void)restoreBounds;
 
+@end
+
+@interface ShellWindow (PageEvents)
+- (void)installConsole:(NSString *)script;
+- (void)receiveConsoleMessage:(WKScriptMessage *)message;
 @end
 
 @interface ShellWindow (Controls)

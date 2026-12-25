@@ -130,11 +130,11 @@ uintptr_t ShellOpenWindow(const ShellWindowOptions *o) {
     controller.insets = o->insets;
     controller.focusEvents = o->focusEvents;
     controller.pageEvents = o->pageEvents;
-    controller.console = o->console;
     controller.external = o->external;
     window.delegate = controller;
 
     WKWebView *webView = [app webViewFor:controller frame:window.contentView.bounds environment:app.shellEnvironment];
+    if (o->consoleScript) [controller installConsole:@(o->consoleScript)];
     if (o->overlay) {
         ShellConfigureTitleBar(window, webView, app.titleBarHeight);
         [webView.configuration.userContentController addScriptMessageHandler:controller name:@"shellTitleBar"];

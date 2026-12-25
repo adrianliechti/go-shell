@@ -53,12 +53,15 @@ func openWindow(params map[string]string, hooks *windowHooks, show bool) error {
 		fixed: C.bool(s.fixed), overlay: C.bool(s.overlay), microphone: C.bool(s.microphone),
 		auxiliary: C.bool(hooks.auxiliary), hideOnClose: C.bool(hooks.hideOnClose),
 		focusEvents: C.bool(hooks.onFocus != nil), pageEvents: C.bool(hooks.onPage != nil),
-		console: C.bool(hooks.onConsole != nil), external: C.bool(s.external),
+		external:       C.bool(s.external),
 		keepInWorkArea: C.bool(s.keepInWorkArea), noSavedPlacement: C.bool(s.noSavedPlacement),
 		insets:   C.ShellInsets{C.int(in.Top), C.int(in.Right), C.int(in.Bottom), C.int(in.Left)},
 		floating: C.bool(s.floating()), hidden: C.bool(s.hidden), frameless: C.bool(s.frameless),
 		transparent: C.bool(s.transparent), alwaysOnTop: C.bool(s.alwaysOnTop),
 		skipTaskbar: C.bool(s.skipTaskbar), noActivate: C.bool(s.noActivate),
+	}
+	if hooks.onConsole != nil {
+		options.consoleScript = str.add(consoleScript)
 	}
 	if s.external {
 		options.loading = str.add(statusPageHTML(darkMode(), pageStatus{heading: cmp.Or(s.loading, "Loading")}))

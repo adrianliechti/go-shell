@@ -1,0 +1,38 @@
+//go:build windows || (darwin && shell_live)
+
+package livetest
+
+import (
+	"testing"
+	"time"
+
+	shell "github.com/adrianliechti/go-shell"
+)
+
+func create(t *testing.T, opts shell.WindowOptions) *shell.Window {
+	t.Helper()
+	w, err := shell.CreateWindow(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return w
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+
+	for range 200 {
+		if cond() {
+			return
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	t.Fatalf("timed out waiting for %s", what)
+}

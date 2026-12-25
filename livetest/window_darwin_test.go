@@ -57,7 +57,8 @@ func TestMain(m *testing.M) {
 
 	err := shell.Run(shell.Options{
 		Title: "go-shell live tests", Hidden: true,
-		Tray:              &shell.TrayOptions{Icon: icon.Bytes()},
+		Tray:        &shell.TrayOptions{Icon: icon.Bytes()},
+		OnPageEvent: appPages.page, OnConsole: appPages.console,
 		OnSystemEvent:     func(e shell.SystemEvent) { systemEvents <- e },
 		OnDisplaysChanged: func() { displayChanges <- struct{}{} },
 		SingleInstance:    instanceName, OnSecondInstance: func(args []string) { secondLaunch <- args },
@@ -76,20 +77,6 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Exit(<-code)
-}
-
-func create(t *testing.T, opts shell.WindowOptions) *shell.Window {
-	t.Helper()
-	w, err := shell.CreateWindow(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := w.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return w
 }
 
 func receive[T any](t *testing.T, ch <-chan T) T {
@@ -248,5 +235,42 @@ func TestUserCloseHidesAndProgrammaticCloseDestroys(t *testing.T) {
 	}
 	if err := w.Close(); err != nil || !errors.Is(w.Show(), shell.ErrWindowClosed) {
 		t.Fatalf("programmatic Close did not destroy the window: %v", err)
+	}
+}
+
+func TestUnresponsivePageRecovers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises the WebKit response timeout")
+	}
+	// Only block this test page's script thread. The native UI and the test
+	// process keep responding and the script finishes on its own.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><script>
+			const until = performance.now() + 10500;
+			while (performance.now() < until) {}
+		</script>`)
+	}))
+	defer server.Close()
+	events := make(chan shell.PageEvent, 8)
+	w := create(t, shell.WindowOptions{
+		External: true, Frameless: true, NoActivate: true, SkipTaskbar: true, Width: 16, Height: 16,
+		OnPageEvent: func(e shell.PageEvent) { events <- e },
+	})
+	if err := w.SetClickThrough(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Navigate(server.URL + "/slow"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kind := range []shell.PageEventKind{shell.PageUnresponsive, shell.PageLoaded} {
+		select {
+		case e := <-events:
+			if e.Kind != kind || e.URL != server.URL+"/slow" {
+				t.Fatalf("got %+v, want %s", e, kind)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("timed out waiting for %s", kind)
+		}
 	}
 }
