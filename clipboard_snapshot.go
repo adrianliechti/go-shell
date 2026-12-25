@@ -1,8 +1,10 @@
 package shell
 
-import (
-	"errors"
-)
+import "errors"
+
+// maxSnapshotBytes bounds what a snapshot keeps: a clipboard holding a huge
+// image or table is better left alone than copied into memory.
+const maxSnapshotBytes = 256 << 20
 
 // ClipboardSnapshot is a copy of everything on the system clipboard: every
 // format an application put there, not only the types ClipboardItem knows. An
@@ -20,14 +22,14 @@ type ClipboardSnapshot struct {
 }
 
 type snapshotEntry struct {
-	format uint32
+	format uint32 // Windows format ID or macOS pasteboard item index
 	name   string
 	data   []byte
 }
 
 // SnapshotClipboard copies everything on the clipboard. An empty clipboard
 // gives an empty snapshot, which restores to an empty clipboard. Call it from a
-// worker goroutine while Run is active. Windows only.
+// worker goroutine while Run is active.
 func SnapshotClipboard() (*ClipboardSnapshot, error) {
 	clipboardMu.Lock()
 	defer clipboardMu.Unlock()

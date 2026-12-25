@@ -15,10 +15,6 @@ var (
 	procGetClipboardSequenceNumber = user32.NewProc("GetClipboardSequenceNumber")
 )
 
-// maxSnapshotBytes bounds what a snapshot keeps: a clipboard holding a huge
-// image or table is better left alone than copied into memory.
-const maxSnapshotBytes = 256 << 20
-
 var standardFormatNames = map[uint32]string{
 	1: "CF_TEXT", 2: "CF_BITMAP", 3: "CF_METAFILEPICT", 4: "CF_SYLK", 5: "CF_DIF", 6: "CF_TIFF",
 	7: "CF_OEMTEXT", 8: "CF_DIB", 9: "CF_PALETTE", 10: "CF_PENDATA", 11: "CF_RIFF", 12: "CF_WAVE",
