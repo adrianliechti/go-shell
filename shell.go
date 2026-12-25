@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -121,6 +122,48 @@ type Options struct {
 	// with Renderer, which belongs to the initial window.
 	Hidden bool
 
+	// OnDisplaysChanged runs when a display is added, removed, rearranged or
+	// changes its resolution, or when the taskbar changes a work area. Read
+	// the new layout with Displays. It runs one call at a time on a goroutine
+	// of its own. Windows only: elsewhere Run returns errors.ErrUnsupported.
+	OnDisplaysChanged func()
+
+	// OnSystemEvent runs when the theme changes, the session is locked,
+	// unlocked, connected or disconnected, or the machine suspends or resumes.
+	// Calls run one at a time, in order, on a goroutine of their own. Windows
+	// only: elsewhere Run returns errors.ErrUnsupported.
+	OnSystemEvent func(SystemEvent)
+
+	// OnPageEvent reports what happens to the page of a window: loaded, failed
+	// to load, crashed, unresponsive. OnConsole receives what pages write to their
+	// console and the exceptions they do not catch; the text is the page's, so
+	// treat it as untrusted. Both apply to every window that sets no handler of
+	// its own in WindowOptions, run one call at a time and in order on a goroutine
+	// of their own, and are Windows only: elsewhere Run returns
+	// errors.ErrUnsupported.
+	OnPageEvent func(PageEvent)
+	OnConsole   func(ConsoleMessage)
+
+	// SingleInstance makes the app run once per user session. It is a name for
+	// the app, such as "com.example.app". A second copy started while the first
+	// runs sends its command-line arguments to the first, and Run returns
+	// ErrAlreadyRunning in the second copy, which should then exit. Windows only:
+	// elsewhere Run returns errors.ErrUnsupported.
+	SingleInstance string
+
+	// OnSecondInstance receives the arguments (os.Args[1:]) of each copy that
+	// was started and turned away. It runs on a goroutine of its own, one call at
+	// a time and in order, once the first window is open, so it may call
+	// ShowWindow. It is for the app's own use of the arguments: they come from any
+	// process of the same user, so treat them as untrusted input.
+	OnSecondInstance func(args []string)
+
+	// AppUserModelID names the app for the taskbar: the buttons of its windows
+	// group under it, and a pinned shortcut, notifications and jump lists find
+	// it. Use the ID of the app's Start menu shortcut, in the form
+	// "Company.Product": at most 128 characters, no spaces. Windows only.
+	AppUserModelID string
+
 	shutdown func()
 
 	// trayURL is the popover's address: the start address with Tray.Params.
@@ -169,6 +212,49 @@ func Run(opts Options) error {
 
 	if opts.Hidden && opts.Tray == nil {
 		return errors.New("shell: Hidden requires Tray")
+	}
+
+	if opts.OnDisplaysChanged != nil && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if opts.OnSystemEvent != nil && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if (opts.OnPageEvent != nil || opts.OnConsole != nil) && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if opts.AppUserModelID != "" {
+		if !windowHandles {
+			return errors.ErrUnsupported
+		}
+
+		if err := validateAppUserModelID(opts.AppUserModelID); err != nil {
+			return err
+		}
+	}
+
+	if opts.SingleInstance != "" || opts.OnSecondInstance != nil {
+		if !windowHandles {
+			return errors.ErrUnsupported
+		}
+
+		if opts.SingleInstance == "" {
+			return errors.New("shell: OnSecondInstance needs SingleInstance")
+		}
+
+		if len(opts.SingleInstance) > 200 {
+			return errors.New("shell: SingleInstance is longer than 200 characters")
+		}
+
+		release, err := acquireSingleInstance(opts.SingleInstance, os.Args[1:], opts.OnSecondInstance)
+		if err != nil {
+			return err
+		}
+
+		defer release()
 	}
 
 	if opts.Hidden && opts.Renderer != nil {
@@ -297,6 +383,104 @@ type WindowOptions struct {
 	// OnClose runs on a goroutine of its own after the window closed, to
 	// release what the app keeps for the window.
 	OnClose func()
+
+	// HideOnClose hides the window when the user closes it, instead of
+	// destroying it; Window.Show brings it back with its page intact. The app
+	// keeps running while such a window exists, until Quit or Window.Close.
+	// Windows only: elsewhere OpenWindow and CreateWindow return
+	// errors.ErrUnsupported.
+	HideOnClose bool
+
+	// OnFocusChange runs when the window gains or loses the keyboard focus,
+	// in order, on a goroutine of its own. Windows only, like HideOnClose.
+	OnFocusChange func(focused bool)
+
+	// The options below shape this window alone. Zero values keep the app's
+	// (Options). They are Windows only, like HideOnClose: elsewhere OpenWindow
+	// and CreateWindow return errors.ErrUnsupported when one is set.
+
+	// Title replaces Options.Title in this window's title bar.
+	Title string
+
+	// Path opens this page of the app instead of its start page, an absolute
+	// path such as "/settings". Params are added to its query.
+	Path string
+
+	// Width and Height replace Options.Width and Options.Height, in logical
+	// pixels.
+	Width, Height int
+
+	// MinWidth and MinHeight replace Options.MinWidth and Options.MinHeight.
+	// MaxWidth and MaxHeight limit how large the window can become; a limit
+	// on one axis alone leaves the other at the system's largest window.
+	MinWidth, MinHeight, MaxWidth, MaxHeight int
+
+	// Fixed makes the window unresizable and removes its maximize button. It
+	// cannot be combined with Options.TitleBar.Overlay.
+	Fixed bool
+
+	// Microphone lets pages in this window capture audio, as
+	// Options.Microphone does for every window. It can add the permission,
+	// not remove what Options grants.
+	Microphone bool
+
+	// KeepInWorkArea keeps the window inside the work area (the display minus
+	// the taskbar) of the display under the pointer while the user drags it.
+	// WorkAreaInsets are margins of the window, such as a transparent shadow,
+	// that may reach beyond the edge. Window.SetBounds is not limited.
+	KeepInWorkArea bool
+	WorkAreaInsets Insets
+
+	// NoSavedPlacement stops this window from restoring and saving its
+	// position, which the window that opens while no other is open does
+	// by default.
+	NoSavedPlacement bool
+
+	// The options below make a floating window, such as a launcher or a status
+	// pill. A floating window is placed by the app, with Window.SetBounds, and
+	// does not take part in cascading, the saved placement, or ShowWindow.
+
+	// Hidden opens the window without showing it, so a launcher can be
+	// prepared in advance. Window.Show or ShowInactive shows it. It needs
+	// CreateWindow, which returns the handle.
+	Hidden bool
+
+	// Frameless removes the title bar and border: the page fills the window.
+	// It cannot be combined with Options.TitleBar.Overlay.
+	Frameless bool
+
+	// Transparent lets the transparent pixels of the page show what is behind
+	// the window. It needs Frameless.
+	Transparent bool
+
+	// AlwaysOnTop keeps the window above ordinary windows.
+	AlwaysOnTop bool
+
+	// SkipTaskbar keeps the window out of the taskbar and Alt+Tab.
+	SkipTaskbar bool
+
+	// NoActivate means the window never takes the keyboard focus from the app
+	// the user is working in, not even when clicked. Show then shows it
+	// without activating, like ShowInactive.
+	NoActivate bool
+
+	// External makes the window a plain browser for another web app, such as a
+	// tool that runs on its own local port, rather than a page of this app. It
+	// has none of the app's bridge, title bar overlay or permissions; its web
+	// profile is separate, so the app's session cookie never reaches the other
+	// app; links to other origins open in the default browser. It starts on a
+	// loading page; Window.Navigate loads the web app, or Window.ShowError says
+	// why it cannot. It needs CreateWindow, and cannot be combined with Path,
+	// Params, Renderer or Microphone.
+	External bool
+
+	// Loading labels the loading page of an External window for screen readers.
+	Loading string
+
+	// OnPageEvent and OnConsole replace Options.OnPageEvent and Options.OnConsole
+	// for this window.
+	OnPageEvent func(PageEvent)
+	OnConsole   func(ConsoleMessage)
 }
 
 // OpenWindow opens another window of the running app, like NewWindow, with
@@ -304,11 +488,40 @@ type WindowOptions struct {
 // page loads, so the page's requests can create surfaces. OpenWindow must be
 // called while Run is active and never from the main goroutine.
 func OpenWindow(opts WindowOptions) error {
+	return openWindowWithOptions(opts, nil)
+}
+
+func openWindowWithOptions(opts WindowOptions, handle *Window) error {
 	if !running.Load() {
 		return errWindowNotRunning
 	}
 
-	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary}
+	spec := specOf(opts)
+	if err := spec.validate(); err != nil {
+		return err
+	}
+
+	if (opts.HideOnClose || opts.OnFocusChange != nil || opts.OnPageEvent != nil || opts.OnConsole != nil || spec != (windowSpec{})) && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if spec.hidden && handle == nil {
+		return errors.New("shell: Hidden needs CreateWindow: OpenWindow returns no handle to show the window with")
+	}
+
+	if spec.external {
+		if handle == nil {
+			return errors.New("shell: External needs CreateWindow: OpenWindow returns no handle to load the web app with")
+		}
+
+		if len(opts.Params) != 0 || opts.Renderer != nil {
+			return errors.New("shell: External cannot be combined with Params or Renderer, which belong to the app's own pages")
+		}
+
+		handle.external = true
+	}
+
+	w := &windowHooks{renderer: opts.Renderer, onClose: opts.OnClose, onOpenURLs: opts.OnOpenURLs, auxiliary: opts.Auxiliary, hideOnClose: opts.HideOnClose, onFocus: opts.OnFocusChange, onPage: opts.OnPageEvent, onConsole: opts.OnConsole, window: handle, spec: spec}
 	if w.renderer != nil {
 		if err := w.renderer.claim(); err != nil {
 			return err
@@ -330,15 +543,49 @@ func OpenWindow(opts WindowOptions) error {
 
 // windowHooks is what the Go side keeps of an open window.
 type windowHooks struct {
-	renderer   *Renderer
-	onClose    func()
-	onOpenURLs func([]string)
-	auxiliary  bool
-	once       sync.Once
+	renderer    *Renderer
+	onClose     func()
+	onOpenURLs  func([]string)
+	auxiliary   bool
+	hideOnClose bool
+	onFocus     func(focused bool)
+	onPage      func(PageEvent)
+	onConsole   func(ConsoleMessage)
+	spec        windowSpec
+	window      *Window // set by CreateWindow
+	events      callbacks
+	once        sync.Once
 }
 
 func (w *windowHooks) empty() bool {
-	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil)
+	return w == nil || (w.renderer == nil && w.onClose == nil && w.onOpenURLs == nil && w.onFocus == nil && w.onPage == nil && w.onConsole == nil && w.window == nil && !w.hideOnClose && w.spec == windowSpec{})
+}
+
+// pageHandlers are the callbacks for the page of a window: its own, or the
+// app's.
+func (w *windowHooks) pageHandlers(app Options) (func(PageEvent), func(ConsoleMessage)) {
+	page, console := app.OnPageEvent, app.OnConsole
+
+	if w != nil {
+		if w.onPage != nil {
+			page = w.onPage
+		}
+
+		if w.onConsole != nil {
+			console = w.onConsole
+		}
+	}
+
+	return page, console
+}
+
+// windowSpec is the window's own options; the zero spec without hooks.
+func (w *windowHooks) windowSpec() windowSpec {
+	if w == nil {
+		return windowSpec{}
+	}
+
+	return w.spec
 }
 
 // closed releases the window's renderer and runs its callback, once, when
@@ -349,6 +596,10 @@ func (w *windowHooks) closed() {
 	}
 
 	w.once.Do(func() {
+		if w.window != nil {
+			w.window.markClosed()
+		}
+
 		if w.renderer != nil {
 			w.renderer.detach()
 		}

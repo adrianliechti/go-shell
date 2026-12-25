@@ -170,9 +170,11 @@ func (a *winApp) startTray() error {
 		return fmt.Errorf("shell: Tray.Icon: %w", err)
 	}
 
-	if err := a.openPopover(); err != nil {
+	if err := a.openPopoverUnlessClickHandled(tray); err != nil {
 		return err
 	}
+
+	a.trayMenu = append([]MenuItem(nil), tray.Menu...)
 
 	tip := tray.Tooltip
 	if tip == "" {
@@ -272,13 +274,81 @@ func (t *trayIcon) remove() {
 }
 
 // event handles the icon's callback message (NOTIFYICON_VERSION_4: the event
-// in the low word of lParam). A left click, the keyboard and a right click
-// all toggle the popover; the app's menu is the popover's page.
+// in the low word of lParam). A left click and the keyboard do what the tray
+// was set up to do on a click; a right click opens the menu when there is one
+// and otherwise does the same.
 func (t *trayIcon) event(wp, lp uintptr) {
 	switch lp & 0xFFFF {
-	case ninSelect, ninKeySelect, wmContextMenu:
-		t.app.togglePopover()
+	case wmContextMenu:
+		if len(t.app.trayMenu) > 0 {
+			t.app.showTrayMenu()
+			return
+		}
+
+		t.app.trayClick()
+
+	case ninSelect, ninKeySelect:
+		t.app.trayClick()
 	}
+}
+
+// openPopoverUnlessClickHandled creates the popover, which a tray with its own
+// OnClick has no use for.
+func (a *winApp) openPopoverUnlessClickHandled(tray *TrayOptions) error {
+	if tray.OnClick != nil {
+		return nil
+	}
+
+	return a.openPopover()
+}
+
+// trayClick runs the app's click handler, or toggles the popover.
+func (a *winApp) trayClick() {
+	if f := a.opts.Tray.OnClick; f != nil {
+		a.trayEvents.post(f)
+		return
+	}
+
+	a.togglePopover()
+}
+
+// showTrayMenu tracks the tray menu, owned by the app window, and hands the
+// chosen command to the app. A second click while it is open is ignored.
+func (a *winApp) showTrayMenu() {
+	if a.menuOpen || a.stopping {
+		return
+	}
+
+	a.menuOpen = true
+	defer func() { a.menuOpen = false }()
+
+	a.hidePopover()
+
+	choose := a.chooseMenu
+	if choose == nil {
+		choose = trackMenu
+	}
+
+	command := choose(a.hwnd, a.trayMenu)
+	if command == "" {
+		return
+	}
+
+	if f := a.opts.Tray.OnMenuCommand; f != nil {
+		a.trayEvents.post(func() { f(command) })
+	}
+}
+
+// setTrayMenu replaces the menu; see SetTrayMenu.
+func setTrayMenu(items []MenuItem) error {
+	return runOnMain(func() error {
+		if theApp == nil || theApp.opts.Tray == nil {
+			return errors.New("shell: the app has no tray icon")
+		}
+
+		theApp.trayMenu = items
+		return nil
+	})
 }
 
 // rect is the icon's position on screen.
@@ -306,6 +376,22 @@ func iconFromPNG(data []byte, size int, light bool) (uintptr, error) {
 	pixels := iconPixels(img, size)
 	tint(pixels, light)
 
+	return iconFromPixels(pixels, size)
+}
+
+// colorIconFromPNG builds a size x size icon from a PNG, keeping its colors, as
+// a taskbar overlay badge needs. The template icon of the tray only uses alpha.
+func colorIconFromPNG(data []byte, size int) (uintptr, error) {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return 0, err
+	}
+
+	return iconFromPixels(iconPixels(img, size), size)
+}
+
+// iconFromPixels makes an icon of top-down BGRA rows, as iconPixels returns them.
+func iconFromPixels(pixels []byte, size int) (uintptr, error) {
 	header := bitmapInfoHeader{
 		Width:    int32(size),
 		Height:   -int32(size), // top-down rows
@@ -428,7 +514,7 @@ func (a *winApp) openPopover() error {
 		}
 	}()
 
-	sw, err := a.newWebView(a.opts.Tray.Width, a.opts.Tray.Height, false)
+	sw, err := a.newWebView(resolvedSpec{title: a.opts.Title, width: a.opts.Tray.Width, height: a.opts.Tray.Height, microphone: a.opts.Microphone})
 	if err != nil {
 		return err
 	}

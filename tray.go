@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image/png"
 )
 
@@ -32,6 +33,20 @@ type TrayOptions struct {
 	// Height sets html { height: 100% }. Longer pages scroll.
 	Width  int
 	Height int
+
+	// OnClick replaces the popover: a click on the icon calls it, on a goroutine
+	// of its own, and no popover or page is created. The app decides what the
+	// click does, usually ShowWindow. Windows only.
+	OnClick func()
+
+	// Menu is a native menu that a right click on the icon opens, with
+	// OnMenuCommand receiving the chosen item's Command on a goroutine of its
+	// own, in order. Only Title, Command, Disabled and Separator count; every
+	// other item needs a Title and a Command. Without a Menu a right click does
+	// what a left click does. SetTrayMenu replaces it while the app runs.
+	// Windows only.
+	Menu          []MenuItem
+	OnMenuCommand func(command string)
 }
 
 func (t *TrayOptions) icon() []byte {
@@ -54,6 +69,18 @@ func (t *TrayOptions) validate() error {
 		return errors.New("shell: Tray.Icon must be a PNG")
 	}
 
+	if (t.OnClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if err := validateTrayMenu(t.Menu); err != nil {
+		return err
+	}
+
+	if len(t.Menu) > 0 && t.OnMenuCommand == nil {
+		return errors.New("shell: Tray.Menu needs Tray.OnMenuCommand to receive the chosen command")
+	}
+
 	if t.Width <= 0 {
 		t.Width = 360
 	}
@@ -63,6 +90,42 @@ func (t *TrayOptions) validate() error {
 	}
 
 	return nil
+}
+
+// validateTrayMenu checks what the tray needs of a menu: items that can be
+// told apart by their command, since an empty command means "dismissed".
+func validateTrayMenu(items []MenuItem) error {
+	for i, item := range items {
+		if item.Separator {
+			continue
+		}
+
+		if item.Title == "" || item.Command == "" {
+			return fmt.Errorf("shell: tray menu item %d needs a Title and a Command", i)
+		}
+	}
+
+	return nil
+}
+
+// SetTrayMenu replaces the tray icon's menu while the app runs, for example to
+// show or hide an item. The menu is a Tray.Menu with the same rules. Like
+// NewWindow it must be called while Run is active and never from the main
+// goroutine; it needs Tray.OnMenuCommand to have been set.
+func SetTrayMenu(items []MenuItem) error {
+	if !windowHandles {
+		return errors.ErrUnsupported
+	}
+
+	if !running.Load() {
+		return errWindowNotRunning
+	}
+
+	if err := validateTrayMenu(items); err != nil {
+		return err
+	}
+
+	return setTrayMenu(append([]MenuItem(nil), items...))
 }
 
 // ShowWindow brings a non-auxiliary window to the front, or opens one at
