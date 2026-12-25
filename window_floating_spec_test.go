@@ -6,31 +6,24 @@ import (
 )
 
 func TestFloatingOptionsShapeTheSpec(t *testing.T) {
-	spec := specOf(WindowOptions{Hidden: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, NoActivate: true})
-	want := windowSpec{hidden: true, frameless: true, transparent: true, alwaysOnTop: true, skipTaskbar: true, noActivate: true}
-
-	if spec != want {
-		t.Fatalf("specOf = %+v, want %+v", spec, want)
-	}
-
-	for name, s := range map[string]windowSpec{
-		"hidden":      {hidden: true},
-		"frameless":   {frameless: true},
-		"transparent": {transparent: true, frameless: true},
-		"alwaysOnTop": {alwaysOnTop: true},
-		"skipTaskbar": {skipTaskbar: true},
-		"noActivate":  {noActivate: true},
+	for name, s := range map[string]WindowOptions{
+		"hidden":      {Hidden: true},
+		"frameless":   {Frameless: true},
+		"transparent": {Transparent: true, Frameless: true},
+		"alwaysOnTop": {AlwaysOnTop: true},
+		"skipTaskbar": {SkipTaskbar: true},
+		"noActivate":  {NoActivate: true},
 	} {
 		if !s.floating() {
 			t.Errorf("%s: the window is not floating", name)
 		}
 	}
 
-	for name, s := range map[string]windowSpec{
+	for name, s := range map[string]WindowOptions{
 		"empty":       {},
-		"sized":       {width: 1, height: 2, minWidth: 3},
-		"titled":      {title: "T", path: "/p"},
-		"keep inside": {keepInWorkArea: true, noSavedPlacement: true},
+		"sized":       {Width: 1, Height: 2, MinWidth: 3},
+		"titled":      {Title: "T", Path: "/p"},
+		"keep inside": {KeepInWorkArea: true, NoSavedPlacement: true},
 	} {
 		if s.floating() {
 			t.Errorf("%s: an ordinary window is floating", name)
@@ -39,34 +32,34 @@ func TestFloatingOptionsShapeTheSpec(t *testing.T) {
 }
 
 func TestResolvedSpecIsFloatingLikeTheSpec(t *testing.T) {
-	got, err := resolveSpec(Options{}, windowSpec{noActivate: true})
+	got, err := resolveSpec(Options{}, WindowOptions{NoActivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !got.floating() || !got.noActivate {
+	if !got.floating() || !got.NoActivate {
 		t.Fatalf("resolveSpec = %+v, want a floating, non-activating window", got)
 	}
 
-	plain, _ := resolveSpec(Options{}, windowSpec{})
+	plain, _ := resolveSpec(Options{}, WindowOptions{})
 	if plain.floating() {
 		t.Fatal("an ordinary window resolved as floating")
 	}
 }
 
 func TestTransparentNeedsFrameless(t *testing.T) {
-	err := (windowSpec{transparent: true}).validate()
+	err := (WindowOptions{Transparent: true}).validate()
 	if err == nil || !strings.Contains(err.Error(), "Frameless") {
 		t.Fatalf("validate = %v, want an error naming Frameless", err)
 	}
 
-	if err := (windowSpec{transparent: true, frameless: true}).validate(); err != nil {
+	if err := (WindowOptions{Transparent: true, Frameless: true}).validate(); err != nil {
 		t.Fatalf("a frameless transparent window is valid: %v", err)
 	}
 }
 
 func TestFramelessCannotBeAnOverlayWindow(t *testing.T) {
-	_, err := resolveSpec(Options{TitleBar: TitleBarOptions{Overlay: true}}, windowSpec{frameless: true})
+	_, err := resolveSpec(Options{TitleBar: TitleBarOptions{Overlay: true}}, WindowOptions{Frameless: true})
 	if err == nil || !strings.Contains(err.Error(), "Frameless") {
 		t.Fatalf("resolveSpec = %v, want an error naming Frameless", err)
 	}

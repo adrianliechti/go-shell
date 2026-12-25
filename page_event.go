@@ -283,9 +283,15 @@ func pageEventForProcessFailure(kind int, url string) (PageEvent, bool) {
 // preparePageHandlers serializes page and console events for each window.
 // Platforms call these wrappers on the UI thread before returning to the web view.
 func (w *windowHooks) preparePageHandlers(app Options) {
-	page, console := w.pageHandlers(app)
+	page, console := w.OnPageEvent, w.OnConsole
+	if page == nil {
+		page = app.OnPageEvent
+	}
+	if console == nil {
+		console = app.OnConsole
+	}
 	if page != nil {
-		w.onPage = func(event PageEvent) {
+		w.OnPageEvent = func(event PageEvent) {
 			if !isPageURL(event.URL) {
 				return
 			}
@@ -294,7 +300,7 @@ func (w *windowHooks) preparePageHandlers(app Options) {
 		}
 	}
 	if console != nil {
-		w.onConsole = boundedConsole(w.events.post, console)
+		w.OnConsole = boundedConsole(w.events.post, console)
 	}
 }
 

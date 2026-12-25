@@ -303,7 +303,7 @@ func TestWindowHooksRunOnceWhenTheWindowCloses(t *testing.T) {
 	d := new(testDevice)
 	r.attach(d, nil)
 	closed := make(chan struct{}, 2)
-	hooks := &windowHooks{renderer: &r, onClose: func() { closed <- struct{}{} }}
+	hooks := &windowHooks{WindowOptions: WindowOptions{Renderer: &r, OnClose: func() { closed <- struct{}{} }}}
 	hooks.closed()
 	hooks.closed()
 	<-closed

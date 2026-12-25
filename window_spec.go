@@ -8,99 +8,45 @@ import (
 	"strings"
 )
 
-// windowSpec is the part of WindowOptions that shapes one window: what the
-// platform reads when it creates it. The zero value means the app's defaults.
+// Both backends use a copy of the caller's options with the app defaults
+// applied. Keep the original options on the hooks for the window callbacks.
 type windowSpec struct {
-	title      string
-	path       string
-	width      int
-	height     int
-	minWidth   int
-	minHeight  int
-	maxWidth   int
-	maxHeight  int
-	fixed      bool
-	microphone bool
-
-	keepInWorkArea   bool
-	workAreaInsets   Insets
-	noSavedPlacement bool
-
-	hidden      bool
-	frameless   bool
-	transparent bool
-	alwaysOnTop bool
-	skipTaskbar bool
-	noActivate  bool
-
-	external bool
-	loading  string
-
-	// Filled in when resolving the window against the app's defaults.
+	WindowOptions
 	overlay bool
 	sized   bool // an explicit size wins over the window we cascade from
 }
 
-func specOf(opts WindowOptions) windowSpec {
-	return windowSpec{
-		title:      opts.Title,
-		path:       opts.Path,
-		width:      opts.Width,
-		height:     opts.Height,
-		minWidth:   opts.MinWidth,
-		minHeight:  opts.MinHeight,
-		maxWidth:   opts.MaxWidth,
-		maxHeight:  opts.MaxHeight,
-		fixed:      opts.Fixed,
-		microphone: opts.Microphone,
-
-		keepInWorkArea:   opts.KeepInWorkArea,
-		workAreaInsets:   opts.WorkAreaInsets,
-		noSavedPlacement: opts.NoSavedPlacement,
-
-		hidden:      opts.Hidden,
-		frameless:   opts.Frameless,
-		transparent: opts.Transparent,
-		alwaysOnTop: opts.AlwaysOnTop,
-		skipTaskbar: opts.SkipTaskbar,
-		noActivate:  opts.NoActivate,
-
-		external: opts.External,
-		loading:  opts.Loading,
-	}
-}
-
 // floating reports whether the window is one the app places itself.
-func (s windowSpec) floating() bool {
-	return s.hidden || s.frameless || s.transparent || s.alwaysOnTop || s.skipTaskbar || s.noActivate
+func (s WindowOptions) floating() bool {
+	return s.Hidden || s.Frameless || s.Transparent || s.AlwaysOnTop || s.SkipTaskbar || s.NoActivate
 }
 
-func (s windowSpec) validate() error {
-	if s.external {
-		if s.path != "" {
+func (s WindowOptions) validate() error {
+	if s.External {
+		if s.Path != "" {
 			return errors.New("shell: External cannot be combined with Path: an external window shows another web app")
 		}
 
-		if s.microphone {
+		if s.Microphone {
 			return errors.New("shell: External cannot be combined with Microphone: an external web app gets no permissions")
 		}
-	} else if s.loading != "" {
+	} else if s.Loading != "" {
 		return errors.New("shell: Loading needs External")
 	}
 
-	if s.transparent && !s.frameless {
+	if s.Transparent && !s.Frameless {
 		return errors.New("shell: Transparent needs Frameless: a window with a frame is not transparent")
 	}
 
-	if s.path != "" {
+	if s.Path != "" {
 		// An absolute path on the app's own origin, nothing that could name
 		// another host or carry a query that bypasses Params.
-		if !strings.HasPrefix(s.path, "/") || strings.HasPrefix(s.path, "//") || strings.ContainsAny(s.path, "?#\\") {
-			return fmt.Errorf("shell: Path %q must be an absolute path such as /settings, without query or fragment", s.path)
+		if !strings.HasPrefix(s.Path, "/") || strings.HasPrefix(s.Path, "//") || strings.ContainsAny(s.Path, "?#\\") {
+			return fmt.Errorf("shell: Path %q must be an absolute path such as /settings, without query or fragment", s.Path)
 		}
 
-		if u, err := url.Parse(s.path); err != nil || u.Scheme != "" || u.Host != "" {
-			return fmt.Errorf("shell: Path %q is not a valid path on the app's origin", s.path)
+		if u, err := url.Parse(s.Path); err != nil || u.Scheme != "" || u.Host != "" {
+			return fmt.Errorf("shell: Path %q is not a valid path on the app's origin", s.Path)
 		}
 	}
 
@@ -108,11 +54,11 @@ func (s windowSpec) validate() error {
 		name  string
 		value int
 	}{
-		{"Width", s.width}, {"Height", s.height},
-		{"MinWidth", s.minWidth}, {"MinHeight", s.minHeight},
-		{"MaxWidth", s.maxWidth}, {"MaxHeight", s.maxHeight},
-		{"WorkAreaInsets.Top", s.workAreaInsets.Top}, {"WorkAreaInsets.Bottom", s.workAreaInsets.Bottom},
-		{"WorkAreaInsets.Left", s.workAreaInsets.Left}, {"WorkAreaInsets.Right", s.workAreaInsets.Right},
+		{"Width", s.Width}, {"Height", s.Height},
+		{"MinWidth", s.MinWidth}, {"MinHeight", s.MinHeight},
+		{"MaxWidth", s.MaxWidth}, {"MaxHeight", s.MaxHeight},
+		{"WorkAreaInsets.Top", s.WorkAreaInsets.Top}, {"WorkAreaInsets.Bottom", s.WorkAreaInsets.Bottom},
+		{"WorkAreaInsets.Left", s.WorkAreaInsets.Left}, {"WorkAreaInsets.Right", s.WorkAreaInsets.Right},
 	} {
 		if field.value < 0 {
 			return fmt.Errorf("shell: %s must not be negative", field.name)
@@ -123,49 +69,49 @@ func (s windowSpec) validate() error {
 }
 
 // resolveSpec applies the app's defaults to a copy of this window's options.
-func resolveSpec(app Options, s windowSpec) (windowSpec, error) {
-	s.overlay = app.TitleBar.Overlay && !s.external
-	s.microphone = (app.Microphone || s.microphone) && !s.external
+func resolveSpec(app Options, opts WindowOptions) (windowSpec, error) {
+	s := windowSpec{WindowOptions: opts}
+	s.overlay = app.TitleBar.Overlay && !s.External
+	s.Microphone = (app.Microphone || s.Microphone) && !s.External
 
-	if s.fixed && s.overlay {
+	if s.Fixed && s.overlay {
 		return windowSpec{}, errors.New("shell: Fixed cannot be combined with TitleBar.Overlay")
 	}
-	if s.frameless && s.overlay {
+	if s.Frameless && s.overlay {
 		return windowSpec{}, errors.New("shell: Frameless cannot be combined with TitleBar.Overlay")
 	}
 
-	s.title = cmp.Or(s.title, app.Title)
-	s.sized = s.width > 0 || s.height > 0
-	s.width = cmp.Or(s.width, app.Width)
-	s.height = cmp.Or(s.height, app.Height)
-	s.minWidth = cmp.Or(s.minWidth, app.MinWidth)
-	s.minHeight = cmp.Or(s.minHeight, app.MinHeight)
+	s.Title = cmp.Or(s.Title, app.Title)
+	s.sized = s.Width > 0 || s.Height > 0
+	s.Width = cmp.Or(s.Width, app.Width)
+	s.Height = cmp.Or(s.Height, app.Height)
+	s.MinWidth = cmp.Or(s.MinWidth, app.MinWidth)
+	s.MinHeight = cmp.Or(s.MinHeight, app.MinHeight)
 	return s, s.validateLimits()
 }
 
 // A window can inherit its minimum size while providing its own maximum.
-func (s windowSpec) validateLimits() error {
-	if s.maxWidth > 0 && s.minWidth > s.maxWidth {
+func (s WindowOptions) validateLimits() error {
+	if s.MaxWidth > 0 && s.MinWidth > s.MaxWidth {
 		return errors.New("shell: MinWidth is larger than MaxWidth")
 	}
-	if s.maxHeight > 0 && s.minHeight > s.maxHeight {
+	if s.MaxHeight > 0 && s.MinHeight > s.MaxHeight {
 		return errors.New("shell: MinHeight is larger than MaxHeight")
 	}
 	return nil
 }
 
-// windowAddress applies both the query and the path without passing the
-// app's session token to an external window.
-func windowAddress(start string, params map[string]string, hooks *windowHooks) (string, error) {
-	spec := hooks.windowSpec()
-	if spec.external {
+// Apply both the query and the path without passing the app's session
+// token to an external window.
+func (s WindowOptions) address(start string) (string, error) {
+	if s.External {
 		return "", nil
 	}
-	address, err := windowURL(start, params)
+	address, err := windowURL(start, s.Params)
 	if err != nil {
 		return "", err
 	}
-	return withPath(address, spec.path)
+	return withPath(address, s.Path)
 }
 
 // withPath replaces the path of address, keeping its query.
@@ -185,5 +131,42 @@ func withPath(address, path string) (string, error) {
 		return "", err
 	}
 	u.Path, u.RawPath = target.Path, target.RawPath
+	return u.String(), nil
+}
+
+// windowURL adds params to the query of the start address.
+func windowURL(start string, params map[string]string) (string, error) {
+	if len(params) == 0 {
+		return start, nil
+	}
+	if _, reserved := params[tokenParam]; reserved {
+		return "", fmt.Errorf("shell: %s is reserved", tokenParam)
+	}
+
+	u, err := url.Parse(start)
+
+	if err != nil {
+		return "", err
+	}
+
+	// Keep existing fields verbatim, including values with literal semicolons
+	// and repeated keys. Decode only the keys we need to compare.
+	var fields []string
+	if u.RawQuery != "" {
+		for field := range strings.SplitSeq(u.RawQuery, "&") {
+			rawKey, _, _ := strings.Cut(field, "=")
+			key, err := url.QueryUnescape(rawKey)
+			if _, replaced := params[key]; err != nil || !replaced {
+				fields = append(fields, field)
+			}
+		}
+	}
+
+	added := url.Values{}
+	for key, value := range params {
+		added.Set(key, value)
+	}
+
+	u.RawQuery = strings.Join(append(fields, added.Encode()), "&")
 	return u.String(), nil
 }

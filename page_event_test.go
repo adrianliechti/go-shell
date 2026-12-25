@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConsoleCallsJoinTheirArguments(t *testing.T) {
@@ -145,44 +146,37 @@ func TestKindAndLevelNames(t *testing.T) {
 	}
 }
 
-func TestWindowHooksPreferTheirOwnPageHandlers(t *testing.T) {
-	appPage, appConsole := func(PageEvent) {}, func(ConsoleMessage) {}
-	ownPage := func(PageEvent) {}
-
-	app := Options{OnPageEvent: appPage, OnConsole: appConsole}
-
-	var none *windowHooks
-
-	if p, c := none.pageHandlers(app); p == nil || c == nil {
-		t.Fatal("a window without hooks lost the app's handlers")
+func TestWindowOverridesOnlyItsOwnPageHandlers(t *testing.T) {
+	got := make(chan string, 3)
+	app := Options{
+		OnPageEvent: func(PageEvent) { got <- "app page" },
+		OnConsole:   func(ConsoleMessage) { got <- "app console" },
 	}
-
-	hooks := &windowHooks{onPage: ownPage}
-
-	page, console := hooks.pageHandlers(app)
-	if console == nil {
-		t.Fatal("the app's console handler was lost")
-	}
-
-	// Functions cannot be compared; call them to tell them apart.
-	var got string
-
-	hooks = &windowHooks{onPage: func(PageEvent) { got = "own" }}
-	app.OnPageEvent = func(PageEvent) { got = "app" }
-
-	page, _ = hooks.pageHandlers(app)
-	page(PageEvent{})
-
-	if got != "own" {
-		t.Fatalf("the window's own handler was not preferred: %q", got)
-	}
-
-	_ = console
-}
-
-func TestPageHandlersCountAsHooks(t *testing.T) {
-	if (&windowHooks{onPage: func(PageEvent) {}}).empty() || (&windowHooks{onConsole: func(ConsoleMessage) {}}).empty() {
-		t.Fatal("hooks with a page handler are empty")
+	for _, tc := range []struct {
+		window        WindowOptions
+		page, console string
+	}{
+		{WindowOptions{}, "app page", "app console"},
+		{WindowOptions{OnPageEvent: func(PageEvent) { got <- "own page" }}, "own page", "app console"},
+		{WindowOptions{OnConsole: func(ConsoleMessage) { got <- "own console" }}, "app page", "own console"},
+	} {
+		w := &windowHooks{WindowOptions: tc.window}
+		w.preparePageHandlers(app)
+		if w.empty() || w.OnPageEvent == nil || w.OnConsole == nil {
+			t.Fatal("missing page handlers")
+		}
+		w.OnPageEvent(PageEvent{Kind: PageLoaded, URL: "https://example.org/"})
+		w.OnConsole(ConsoleMessage{})
+		for _, want := range []string{tc.page, tc.console} {
+			select {
+			case v := <-got:
+				if v != want {
+					t.Fatalf("got %s, want %s", v, want)
+				}
+			case <-time.After(time.Second):
+				t.Fatalf("missing %s", want)
+			}
+		}
 	}
 }
 
@@ -211,9 +205,9 @@ func TestPageCallbacksHideBootstrapCredentialsAndIgnoreStatusPages(t *testing.T)
 	})
 	const raw = "http://127.0.0.1/app?shell_token=private&tab=1"
 	const want = "http://127.0.0.1/app?tab=1"
-	w.onPage(PageEvent{Kind: PageLoaded, URL: "about:blank"})
-	w.onPage(PageEvent{Kind: PageLoadFailed, URL: raw})
-	w.onConsole(ConsoleMessage{Text: "message", Source: raw})
+	w.OnPageEvent(PageEvent{Kind: PageLoaded, URL: "about:blank"})
+	w.OnPageEvent(PageEvent{Kind: PageLoadFailed, URL: raw})
+	w.OnConsole(ConsoleMessage{Text: "message", Source: raw})
 	if e := <-events; e.URL != want || e.Kind != PageLoadFailed {
 		t.Errorf("got page event %+v", e)
 	}

@@ -82,7 +82,7 @@ func TestCallbacksRestartAfterTheQueueDrained(t *testing.T) {
 func TestClosedMarksTheWindowOnceAndRunsOnClose(t *testing.T) {
 	w := new(Window)
 	closed := make(chan struct{}, 2)
-	hooks := &windowHooks{window: w, onClose: func() { closed <- struct{}{} }}
+	hooks := &windowHooks{window: w, WindowOptions: WindowOptions{OnClose: func() { closed <- struct{}{} }}}
 
 	hooks.closed()
 	hooks.closed()
@@ -128,15 +128,15 @@ func TestMethodsOnAClosedWindow(t *testing.T) {
 func TestHooksWithOnlyTheNewOptionsAreNotEmpty(t *testing.T) {
 	for name, hooks := range map[string]*windowHooks{
 		"window":      {window: new(Window)},
-		"hideOnClose": {hideOnClose: true},
-		"onFocus":     {onFocus: func(bool) {}},
+		"hideOnClose": {WindowOptions: WindowOptions{HideOnClose: true}},
+		"onFocus":     {WindowOptions: WindowOptions{OnFocusChange: func(bool) {}}},
 	} {
 		if hooks.empty() {
 			t.Errorf("%s: hooks reported as empty, so the platform would drop them", name)
 		}
 	}
 
-	if !(&windowHooks{auxiliary: true}).empty() {
+	if !(&windowHooks{WindowOptions: WindowOptions{Auxiliary: true}}).empty() {
 		t.Error("an auxiliary-only window needs no hooks")
 	}
 }
@@ -193,7 +193,7 @@ func TestWindowWithoutNativeHandle(t *testing.T) {
 
 func TestWindowFocusReportsOnlyChanges(t *testing.T) {
 	events := make(chan bool, 8)
-	w := &windowHooks{onFocus: func(focused bool) { events <- focused }}
+	w := &windowHooks{WindowOptions: WindowOptions{OnFocusChange: func(focused bool) { events <- focused }}}
 	for _, active := range []bool{false, true, true, false, false} {
 		w.focusChanged(active)
 	}

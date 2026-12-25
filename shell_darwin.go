@@ -131,12 +131,8 @@ func shellOpenURLs(app, window C.uintptr_t, data *C.char) {
 	hooks.openURLs(cgo.Handle(app).Value().(func([]string)), urls)
 }
 
-func newWindow(params map[string]string, hooks *windowHooks) error {
-	return runOnMain(func() error { return openWindow(params, hooks, false) })
-}
-
-func showWindow(params map[string]string) error {
-	return runOnMain(func() error { return openWindow(params, &windowHooks{}, true) })
+func requestWindow(hooks *windowHooks, show bool) error {
+	return runOnMain(func() error { return openWindow(hooks, show) })
 }
 
 func quit() {

@@ -169,15 +169,7 @@ func appWindow() uintptr {
 	return mainQueue.hwnd
 }
 
-func newWindow(params map[string]string, hooks *windowHooks) error {
-	return requestWindow(params, false, hooks)
-}
-
-func showWindow(params map[string]string) error {
-	return requestWindow(params, true, nil)
-}
-
-func requestWindow(params map[string]string, show bool, hooks *windowHooks) error {
+func requestWindow(hooks *windowHooks, show bool) error {
 	mainQueue.Lock()
 	hwnd := mainQueue.hwnd
 	if hwnd == 0 {
@@ -185,7 +177,7 @@ func requestWindow(params map[string]string, show bool, hooks *windowHooks) erro
 		return errWindowNotRunning
 	}
 
-	address, err := windowAddress(mainQueue.startURL, params, hooks)
+	address, err := hooks.address(mainQueue.startURL)
 	if err != nil {
 		mainQueue.Unlock()
 		return err

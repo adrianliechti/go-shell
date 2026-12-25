@@ -17,7 +17,7 @@ var consoleScript string
 //export shellPageEvent
 func shellPageEvent(ctx C.uintptr_t, kind C.int, address, detail *C.char) {
 	w := cgo.Handle(ctx).Value().(*windowHooks)
-	w.onPage(PageEvent{Kind: PageEventKind(kind), URL: C.GoString(address), Detail: C.GoString(detail)})
+	w.OnPageEvent(PageEvent{Kind: PageEventKind(kind), URL: C.GoString(address), Detail: C.GoString(detail)})
 }
 
 //export shellConsoleMessage
@@ -30,5 +30,5 @@ func shellConsoleMessage(ctx C.uintptr_t, body *C.char) {
 		return
 	}
 	w := cgo.Handle(ctx).Value().(*windowHooks)
-	w.onConsole(ConsoleMessage{Level: consoleLevel(msg.Level), Text: msg.Text, Source: msg.Source, Line: msg.Line})
+	w.OnConsole(ConsoleMessage{Level: consoleLevel(msg.Level), Text: msg.Text, Source: msg.Source, Line: msg.Line})
 }

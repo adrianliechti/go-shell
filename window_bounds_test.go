@@ -72,22 +72,16 @@ func TestBoundsOfAClosedWindow(t *testing.T) {
 
 func TestPlacementAndWorkAreaOptionsAreWindowSpecs(t *testing.T) {
 	opts := WindowOptions{KeepInWorkArea: true, WorkAreaInsets: Insets{Top: 1, Right: 2, Bottom: 3, Left: 4}, NoSavedPlacement: true}
-	spec := specOf(opts)
-
-	if !spec.keepInWorkArea || spec.workAreaInsets != opts.WorkAreaInsets || !spec.noSavedPlacement {
-		t.Fatalf("specOf dropped an option: %+v", spec)
-	}
-
-	resolved, err := resolveSpec(Options{}, spec)
+	resolved, err := resolveSpec(Options{}, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !resolved.keepInWorkArea || resolved.workAreaInsets != opts.WorkAreaInsets || !resolved.noSavedPlacement {
+	if !resolved.KeepInWorkArea || resolved.WorkAreaInsets != opts.WorkAreaInsets || !resolved.NoSavedPlacement {
 		t.Fatalf("resolveSpec dropped an option: %+v", resolved)
 	}
 
-	if err := (windowSpec{workAreaInsets: Insets{Left: -1}}).validate(); err == nil {
+	if err := (WindowOptions{WorkAreaInsets: Insets{Left: -1}}).validate(); err == nil {
 		t.Fatal("a negative inset passed validation")
 	}
 }

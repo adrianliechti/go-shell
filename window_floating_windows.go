@@ -49,28 +49,28 @@ func (a *winApp) makeFloating(sw *shellWindow, spec windowSpec, foreground uintp
 	hwnd := sw.hwnd
 
 	sw.floating = true
-	sw.noActivate = spec.noActivate
-	sw.skipTaskbar = spec.skipTaskbar
-	sw.transparent = spec.transparent
+	sw.noActivate = spec.NoActivate
+	sw.skipTaskbar = spec.SkipTaskbar
+	sw.transparent = spec.Transparent
 
 	// The taskbar only notices a change of style on a hidden window.
 	procShowWindow.Call(hwnd, swHide)
 
 	style := windowLongPtr(hwnd, gwlStyle)
-	if spec.frameless {
+	if spec.Frameless {
 		style = wsPopup | wsClipChildren
 	}
 
 	exStyle := windowLongPtr(hwnd, gwlExStyle)
-	if spec.skipTaskbar {
+	if spec.SkipTaskbar {
 		exStyle = exStyle&^wsExAppWindow | wsExToolWindow
 	}
 
-	if spec.alwaysOnTop {
+	if spec.AlwaysOnTop {
 		exStyle |= wsExTopmost
 	}
 
-	if spec.noActivate {
+	if spec.NoActivate {
 		exStyle |= wsExNoActivate
 	}
 
@@ -79,23 +79,23 @@ func (a *winApp) makeFloating(sw *shellWindow, spec windowSpec, foreground uintp
 
 	// Without its frame the window is as large as the page: the size the frame
 	// added to go-webview2's window has to go.
-	if spec.frameless {
-		procSetWindowPos.Call(hwnd, 0, 0, 0, uintptr(scaleForDPI(spec.width)), uintptr(scaleForDPI(spec.height)), swpNoMove|swpNoZOrder|swpNoActivate|swpFrameChanged)
+	if spec.Frameless {
+		procSetWindowPos.Call(hwnd, 0, 0, 0, uintptr(scaleForDPI(spec.Width)), uintptr(scaleForDPI(spec.Height)), swpNoMove|swpNoZOrder|swpNoActivate|swpFrameChanged)
 	} else {
 		procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpFrameChanged)
 	}
 
-	if spec.alwaysOnTop {
+	if spec.AlwaysOnTop {
 		procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 	}
 
-	if spec.transparent {
+	if spec.Transparent {
 		if err := makeTransparent(sw.chromium, hwnd); err != nil {
 			return fmt.Errorf("shell: make the window transparent: %w", err)
 		}
 	}
 
-	if spec.hidden {
+	if spec.Hidden {
 		// Like the tray's popover: the window stays hidden, and the web view
 		// is told so, until the first Show.
 		sw.deferred = true
@@ -103,7 +103,7 @@ func (a *winApp) makeFloating(sw *shellWindow, spec windowSpec, foreground uintp
 		setWebViewVisible(sw.chromium, false)
 	} else {
 		cmd := uintptr(swShow)
-		if spec.noActivate {
+		if spec.NoActivate {
 			cmd = swShowNoActivate
 		}
 
@@ -114,7 +114,7 @@ func (a *winApp) makeFloating(sw *shellWindow, spec windowSpec, foreground uintp
 	// working in, and hiding or restyling it hands the focus to another of this
 	// app's windows. A window that must not do that gives the focus back, but
 	// only if it is still with this app: the user may have moved on.
-	if spec.noActivate || spec.hidden {
+	if spec.NoActivate || spec.Hidden {
 		current, _, _ := procGetForegroundWindow.Call()
 		if shouldRestoreForeground(foreground, hwnd, current, ownsWindow(current)) {
 			procSetForegroundWindow.Call(foreground)

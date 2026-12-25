@@ -19,16 +19,15 @@ import (
 func shellOpenAppWindow(initial C.bool) C.bool {
 	hooks := &windowHooks{}
 	if initial {
-		hooks.renderer = darwinApp.opts.Renderer
-		hooks.onClose = darwinApp.opts.OnClose
+		hooks = initialWindow(darwinApp.opts)
 	}
-	return C.bool(openWindow(nil, hooks, false) == nil)
+	return C.bool(openWindow(hooks, false) == nil)
 }
 
 // openWindow runs on the main thread. AppKit owns the handle once open.
-func openWindow(params map[string]string, hooks *windowHooks, show bool) error {
+func openWindow(hooks *windowHooks, show bool) error {
 	app := darwinApp.opts
-	address, err := windowAddress(app.URL, params, hooks)
+	address, err := hooks.address(app.URL)
 	if err != nil {
 		return err
 	}
@@ -36,35 +35,34 @@ func openWindow(params map[string]string, hooks *windowHooks, show bool) error {
 		return nil
 	}
 
-	s, err := resolveSpec(app, hooks.spec)
+	s, err := hooks.prepare(app)
 	if err != nil {
 		return err
 	}
-	hooks.preparePageHandlers(app)
 	var str cStrings
 	defer str.free()
-	in := s.workAreaInsets
+	in := s.WorkAreaInsets
 	options := C.ShellWindowOptions{
-		hooks: windowHandle(hooks), url: str.add(address), title: str.add(s.title),
-		width: C.int(s.width), height: C.int(s.height),
-		minWidth: C.int(s.minWidth), minHeight: C.int(s.minHeight),
-		maxWidth: C.int(s.maxWidth), maxHeight: C.int(s.maxHeight),
-		sized: C.bool(s.sized), ownTitle: C.bool(hooks.spec.title != ""),
-		fixed: C.bool(s.fixed), overlay: C.bool(s.overlay), microphone: C.bool(s.microphone),
-		auxiliary: C.bool(hooks.auxiliary), hideOnClose: C.bool(hooks.hideOnClose),
-		focusEvents: C.bool(hooks.onFocus != nil), pageEvents: C.bool(hooks.onPage != nil),
-		external:       C.bool(s.external),
-		keepInWorkArea: C.bool(s.keepInWorkArea), noSavedPlacement: C.bool(s.noSavedPlacement),
+		hooks: windowHandle(hooks), url: str.add(address), title: str.add(s.Title),
+		width: C.int(s.Width), height: C.int(s.Height),
+		minWidth: C.int(s.MinWidth), minHeight: C.int(s.MinHeight),
+		maxWidth: C.int(s.MaxWidth), maxHeight: C.int(s.MaxHeight),
+		sized: C.bool(s.sized), ownTitle: C.bool(hooks.WindowOptions.Title != ""),
+		fixed: C.bool(s.Fixed), overlay: C.bool(s.overlay), microphone: C.bool(s.Microphone),
+		auxiliary: C.bool(hooks.Auxiliary), hideOnClose: C.bool(hooks.HideOnClose),
+		focusEvents: C.bool(hooks.OnFocusChange != nil), pageEvents: C.bool(hooks.OnPageEvent != nil),
+		external:       C.bool(s.External),
+		keepInWorkArea: C.bool(s.KeepInWorkArea), noSavedPlacement: C.bool(s.NoSavedPlacement),
 		insets:   C.ShellInsets{C.int(in.Top), C.int(in.Right), C.int(in.Bottom), C.int(in.Left)},
-		floating: C.bool(s.floating()), hidden: C.bool(s.hidden), frameless: C.bool(s.frameless),
-		transparent: C.bool(s.transparent), alwaysOnTop: C.bool(s.alwaysOnTop),
-		skipTaskbar: C.bool(s.skipTaskbar), noActivate: C.bool(s.noActivate),
+		floating: C.bool(s.floating()), hidden: C.bool(s.Hidden), frameless: C.bool(s.Frameless),
+		transparent: C.bool(s.Transparent), alwaysOnTop: C.bool(s.AlwaysOnTop),
+		skipTaskbar: C.bool(s.SkipTaskbar), noActivate: C.bool(s.NoActivate),
 	}
-	if hooks.onConsole != nil {
+	if hooks.OnConsole != nil {
 		options.consoleScript = str.add(consoleScript)
 	}
-	if s.external {
-		options.loading = str.add(statusPageHTML(darkMode(), pageStatus{heading: cmp.Or(s.loading, "Loading")}))
+	if s.External {
+		options.loading = str.add(statusPageHTML(darkMode(), pageStatus{heading: cmp.Or(s.Loading, "Loading")}))
 	}
 
 	handle := C.ShellOpenWindow(&options)

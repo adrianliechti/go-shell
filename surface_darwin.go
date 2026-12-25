@@ -19,7 +19,7 @@ import (
 //
 //export shellAttachRenderer
 func shellAttachRenderer(ctx C.uintptr_t, webView unsafe.Pointer) {
-	if r := cgo.Handle(ctx).Value().(*windowHooks).renderer; r != nil {
+	if r := cgo.Handle(ctx).Value().(*windowHooks).Renderer; r != nil {
 		r.attach(&caDevice{C.ShellOverlayCreate(webView)}, nil)
 	}
 }

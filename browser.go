@@ -87,8 +87,8 @@ func (w *windowHooks) openURLs(fallback func([]string), urls []string) {
 			return
 		}
 	}
-	if w != nil && w.onOpenURLs != nil {
-		w.onOpenURLs(urls)
+	if w != nil && w.OnOpenURLs != nil {
+		w.OnOpenURLs(urls)
 	} else if fallback != nil {
 		fallback(urls)
 	}

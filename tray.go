@@ -139,7 +139,7 @@ func ShowWindow(params map[string]string) error {
 		return errWindowNotRunning
 	}
 
-	return showWindow(params)
+	return requestWindow(&windowHooks{WindowOptions: WindowOptions{Params: params}}, true)
 }
 
 // Quit ends the app as if the user had quit it: the windows close, OnShutdown

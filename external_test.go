@@ -189,12 +189,12 @@ func TestExternalOptionsAreValidated(t *testing.T) {
 		"microphone": {External: true, Microphone: true},
 		"loading":    {Loading: "x"},
 	} {
-		if err := specOf(opts).validate(); err == nil {
+		if err := opts.validate(); err == nil {
 			t.Errorf("%s: invalid options accepted", name)
 		}
 	}
 
-	if err := specOf(WindowOptions{External: true, Loading: "Starting Prism", Title: "Prism"}).validate(); err != nil {
+	if err := (WindowOptions{External: true, Loading: "Starting Prism", Title: "Prism"}).validate(); err != nil {
 		t.Errorf("valid external options: %v", err)
 	}
 }
@@ -202,23 +202,23 @@ func TestExternalOptionsAreValidated(t *testing.T) {
 func TestExternalWindowsIgnoreTheAppsTitleBarOverlay(t *testing.T) {
 	app := Options{Title: "App", TitleBar: TitleBarOptions{Overlay: true}}
 
-	spec, err := resolveSpec(app, specOf(WindowOptions{External: true, Fixed: true}))
+	spec, err := resolveSpec(app, WindowOptions{External: true, Fixed: true})
 	if err != nil {
 		t.Fatalf("a fixed external window under an overlay app: %v", err)
 	}
 
-	if spec.overlay || !spec.external {
+	if spec.overlay || !spec.External {
 		t.Fatalf("resolved = %+v, want external without overlay", spec)
 	}
 
-	if _, err := resolveSpec(app, specOf(WindowOptions{Fixed: true})); err == nil {
+	if _, err := resolveSpec(app, WindowOptions{Fixed: true}); err == nil {
 		t.Fatal("a fixed ordinary window under an overlay app was accepted")
 	}
 }
 
 func TestOpenWindowRefusesExternal(t *testing.T) {
 	if !desktopSupported {
-		t.Skip("windows only")
+		t.Skip("external windows require a desktop platform")
 	}
 
 	running.Store(true)

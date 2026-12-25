@@ -4,12 +4,9 @@ import (
 	"bytes"
 	"errors"
 	imagepng "image/png"
-	"runtime"
 	"sync"
 	"sync/atomic"
 )
-
-const desktopSupported = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
 // ErrWindowClosed is returned by Window methods once the window is destroyed.
 var ErrWindowClosed = errors.New("shell: window is closed")

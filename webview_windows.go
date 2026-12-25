@@ -110,14 +110,14 @@ func (sw *shellWindow) configureWebView(spec windowSpec, hooks *windowHooks) err
 		return err
 	}
 	sw.cleanup = append(sw.cleanup, func() { core.call(comRelease) })
-	if spec.external || sw.app.opts.ZoomCommands {
-		if err := configureWebSettings(core, spec.external); err != nil {
+	if spec.External || sw.app.opts.ZoomCommands {
+		if err := configureWebSettings(core, spec.External); err != nil {
 			return err
 		}
 	}
 
 	var stop func()
-	if spec.external {
+	if spec.External {
 		// Override the wrapper's default clipboard grant. An external site
 		// never gets an app binding, even for the initial window reveal.
 		sw.chromium.SetGlobalPermission(edge.CoreWebView2PermissionStateDeny)
@@ -131,7 +131,7 @@ func (sw *shellWindow) configureWebView(spec windowSpec, hooks *windowHooks) err
 			}
 		})
 	} else {
-		stop, err = subscribePermissions(core, sw.app.base, spec.microphone)
+		stop, err = subscribePermissions(core, sw.app.base, spec.Microphone)
 		if err != nil {
 			return err
 		}
@@ -143,8 +143,8 @@ func (sw *shellWindow) configureWebView(spec windowSpec, hooks *windowHooks) err
 	}
 	sw.cleanup = append(sw.cleanup, stop)
 
-	if hooks != nil && (hooks.onPage != nil || hooks.onConsole != nil) {
-		stop, err = subscribeLifecycle(core, hooks.onPage, hooks.onConsole)
+	if hooks != nil && (hooks.OnPageEvent != nil || hooks.OnConsole != nil) {
+		stop, err = subscribeLifecycle(core, hooks.OnPageEvent, hooks.OnConsole)
 		if err != nil {
 			return err
 		}
