@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	imagepng "image/png"
+	"math"
 	"sync"
 	"sync/atomic"
 )
@@ -47,6 +48,20 @@ type windowControl interface {
 type Rect struct {
 	X, Y          int
 	Width, Height int
+}
+
+// Both native bridges take signed 32-bit coordinates. Check the far edges
+// before addition so even a very large Go int cannot wrap into a valid one.
+func (r Rect) validate() error {
+	if r.Width <= 0 || r.Height <= 0 {
+		return errors.New("shell: a rectangle needs a positive width and height")
+	}
+	if r.Width > math.MaxInt32 || r.Height > math.MaxInt32 ||
+		r.X < math.MinInt32 || r.X > math.MaxInt32-r.Width ||
+		r.Y < math.MinInt32 || r.Y > math.MaxInt32-r.Height {
+		return errors.New("shell: rectangle exceeds the native coordinate range")
+	}
+	return nil
 }
 
 // Insets are margins in the same units as Rect.
@@ -165,8 +180,8 @@ func (w *Window) SetBounds(r Rect) error {
 		return ErrWindowClosed
 	}
 
-	if r.Width <= 0 || r.Height <= 0 {
-		return errors.New("shell: bounds need a positive width and height")
+	if err := r.validate(); err != nil {
+		return err
 	}
 
 	return w.ctl.setBounds(r)
@@ -199,8 +214,8 @@ func (w *Window) SetInteractiveRegions(regions []Rect) error {
 	}
 
 	for _, r := range regions {
-		if r.Width <= 0 || r.Height <= 0 {
-			return errors.New("shell: an interactive region needs a positive width and height")
+		if err := r.validate(); err != nil {
+			return err
 		}
 	}
 

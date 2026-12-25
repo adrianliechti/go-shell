@@ -2,6 +2,7 @@ package shell
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -98,4 +99,23 @@ func (c *boundsControl) bounds() (Rect, error) { return c.rect, nil }
 func (c *boundsControl) setBounds(r Rect) error {
 	c.set = append(c.set, r)
 	return nil
+}
+
+func TestWindowRejectsNativeCoordinateOverflow(t *testing.T) {
+	w := new(Window)
+	w.attach(1, &boundsControl{})
+	for _, r := range []Rect{
+		{X: math.MaxInt32, Width: 1, Height: 1},
+		{Y: math.MaxInt32 - 1, Width: 1, Height: 2},
+		{X: math.MaxInt, Width: math.MaxInt, Height: 1},
+	} {
+		if w.SetBounds(r) == nil || w.SetInteractiveRegions([]Rect{r}) == nil {
+			t.Errorf("accepted an overflowing rectangle %+v", r)
+		}
+	}
+	if math.MaxInt > math.MaxInt32 {
+		if err := (WindowOptions{Width: math.MaxInt}).validate(); err == nil {
+			t.Error("accepted a width outside the native range")
+		}
+	}
 }

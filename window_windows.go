@@ -5,6 +5,7 @@ package shell
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -94,6 +95,11 @@ type shellWindow struct {
 // newWebView creates a web view window, cloaked until its page has painted,
 // with the shell's window procedure, page bridge and policies installed.
 func (a *winApp) newWebView(spec windowSpec, hooks *windowHooks) (*shellWindow, error) {
+	// Go dimensions are logical pixels. Win32 needs signed screen pixels.
+	largest := max(spec.Width, spec.Height, spec.MinWidth, spec.MinHeight, spec.MaxWidth, spec.MaxHeight)
+	if largest > math.MaxInt32 || scaleForDPI(largest) > math.MaxInt32 {
+		return nil, fmt.Errorf("shell: window size exceeds the native coordinate range")
+	}
 	// go-webview2 shows and focuses its window during construction.
 	unhook := cloakNextWindow(spec.NoActivate || spec.Hidden)
 
@@ -687,30 +693,11 @@ func workAreaAt(pt point, fallback rect) rect {
 // margins of the window that may reach beyond the edges. A window larger than
 // the area keeps its top-left corner in view.
 func clampToWorkArea(r, work rect, in Insets) rect {
-	w, h := r.Right-r.Left, r.Bottom-r.Top
-
-	minX, maxX := work.Left-int32(in.Left), work.Right+int32(in.Right)
-	minY, maxY := work.Top-int32(in.Top), work.Bottom+int32(in.Bottom)
-
-	x, y := r.Left, r.Top
-
-	if x+w > maxX {
-		x = maxX - w
-	}
-
-	if x < minX {
-		x = minX
-	}
-
-	if y+h > maxY {
-		y = maxY - h
-	}
-
-	if y < minY {
-		y = minY
-	}
-
-	return rect{Left: x, Top: y, Right: x + w, Bottom: y + h}
+	// Size and insets can each fit in 32 bits while their sum overflows.
+	w, h := int64(r.Right)-int64(r.Left), int64(r.Bottom)-int64(r.Top)
+	x := max(int64(work.Left)-int64(in.Left), min(int64(r.Left), int64(work.Right)+int64(in.Right)-w))
+	y := max(int64(work.Top)-int64(in.Top), min(int64(r.Top), int64(work.Bottom)+int64(in.Bottom)-h))
+	return rect{Left: int32(x), Top: int32(y), Right: int32(x + w), Bottom: int32(y + h)}
 }
 
 // monitorAreas returns the work area and the full area of the monitor nearest

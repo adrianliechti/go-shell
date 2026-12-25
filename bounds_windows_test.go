@@ -2,7 +2,10 @@
 
 package shell
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestClampToWorkArea(t *testing.T) {
 	work := rect{0, 0, 1920, 1040}
@@ -44,5 +47,12 @@ func TestClampToWorkAreaOnASecondDisplay(t *testing.T) {
 
 	if got, want := clampToWorkArea(rect{-100, 100, 300, 400}, work, Insets{}), (rect{-400, 100, 0, 400}); got != want {
 		t.Fatalf("clampToWorkArea = %+v, want %+v", got, want)
+	}
+}
+
+func TestLargeInsetsDoNotWrapTheWorkArea(t *testing.T) {
+	r := rect{100, 100, 500, 400}
+	if got := clampToWorkArea(r, rect{0, 0, 1920, 1040}, Insets{Right: math.MaxInt32, Bottom: math.MaxInt32}); got != r {
+		t.Fatalf("large margins moved a window inside the work area: %+v", got)
 	}
 }

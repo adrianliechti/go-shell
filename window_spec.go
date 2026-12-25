@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 )
@@ -50,21 +51,6 @@ func (s WindowOptions) validate() error {
 		}
 	}
 
-	for _, field := range []struct {
-		name  string
-		value int
-	}{
-		{"Width", s.Width}, {"Height", s.Height},
-		{"MinWidth", s.MinWidth}, {"MinHeight", s.MinHeight},
-		{"MaxWidth", s.MaxWidth}, {"MaxHeight", s.MaxHeight},
-		{"WorkAreaInsets.Top", s.WorkAreaInsets.Top}, {"WorkAreaInsets.Bottom", s.WorkAreaInsets.Bottom},
-		{"WorkAreaInsets.Left", s.WorkAreaInsets.Left}, {"WorkAreaInsets.Right", s.WorkAreaInsets.Right},
-	} {
-		if field.value < 0 {
-			return fmt.Errorf("shell: %s must not be negative", field.name)
-		}
-	}
-
 	return s.validateLimits()
 }
 
@@ -92,6 +78,21 @@ func resolveSpec(app Options, opts WindowOptions) (windowSpec, error) {
 
 // A window can inherit its minimum size while providing its own maximum.
 func (s WindowOptions) validateLimits() error {
+	for _, field := range []struct {
+		name  string
+		value int
+	}{
+		{"Width", s.Width}, {"Height", s.Height},
+		{"MinWidth", s.MinWidth}, {"MinHeight", s.MinHeight},
+		{"MaxWidth", s.MaxWidth}, {"MaxHeight", s.MaxHeight},
+		{"WorkAreaInsets.Top", s.WorkAreaInsets.Top}, {"WorkAreaInsets.Bottom", s.WorkAreaInsets.Bottom},
+		{"WorkAreaInsets.Left", s.WorkAreaInsets.Left}, {"WorkAreaInsets.Right", s.WorkAreaInsets.Right},
+	} {
+		if field.value < 0 || field.value > math.MaxInt32 {
+			return fmt.Errorf("shell: %s must be between 0 and %d", field.name, math.MaxInt32)
+		}
+	}
+
 	if s.MaxWidth > 0 && s.MinWidth > s.MaxWidth {
 		return errors.New("shell: MinWidth is larger than MaxWidth")
 	}
