@@ -180,8 +180,7 @@ func checkMF(what string, hr uintptr) error {
 	return nil
 }
 
-// mfStart starts Media Foundation once, and COM on the calling thread
-// (multithreaded), which the caller keeps locked.
+// Media Foundation is process-wide. COM initialization is per thread.
 var mfStartup = sync.OnceValue(func() error {
 	if err := procMFStartup.Find(); err != nil {
 		return err
@@ -191,10 +190,29 @@ var mfStartup = sync.OnceValue(func() error {
 	return checkMF("MFStartup", r)
 })
 
-func mfStart() error {
+// mfStart keeps the calling thread in its COM apartment until done.
+// Balance both S_OK and S_FALSE. In particular, probing codecs before
+// Run must leave the main thread free to enter WebView2's apartment.
+func mfStart() (done func(), err error) {
+	runtime.LockOSThread()
 	const multithreaded = 0
-	procCoInitializeEx.Call(0, multithreaded) // (S_FALSE: already)
-	return mfStartup()
+	const changedMode = 0x80010106 // RPC_E_CHANGED_MODE: the caller already has an apartment
+	hr, _, _ := procCoInitializeEx.Call(0, multithreaded)
+	if int32(hr) < 0 && uint32(hr) != changedMode {
+		runtime.UnlockOSThread()
+		return nil, checkMF("CoInitializeEx", hr)
+	}
+	done = func() {
+		if int32(hr) >= 0 {
+			procCoUninitialize.Call()
+		}
+		runtime.UnlockOSThread()
+	}
+	if err := mfStartup(); err != nil {
+		done()
+		return nil, err
+	}
+	return done, nil
 }
 
 // setAttr sets an attribute of an IMFAttributes (or a media type, a
@@ -324,9 +342,12 @@ func newSample(data []byte, time, duration int64, key bool) (*comObject, error) 
 
 // decodes reports whether a decoder (an MFT) of a subtype is installed.
 func mfDecodes(c mfCodec) bool {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if mfStart() != nil || procMFTEnumEx.Find() != nil {
+	done, err := mfStart()
+	if err != nil {
+		return false
+	}
+	defer done()
+	if procMFTEnumEx.Find() != nil {
 		return false
 	}
 	category, major := mftCategoryAudioDecoder, mfMediaTypeAudio

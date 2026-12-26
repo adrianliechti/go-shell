@@ -29,9 +29,6 @@ type mediaDevice struct {
 }
 
 var theMediaDevice = sync.OnceValues(func() (*mediaDevice, error) {
-	if err := mfStart(); err != nil {
-		return nil, err
-	}
 	if err := procMFCreateDXGIDeviceManager.Find(); err != nil {
 		return nil, err
 	}
@@ -111,8 +108,11 @@ func (d *dcDevice) newVideo(tracks []MediaTrack, lock sync.Locker) (videoBackend
 }
 
 func newMFVideo(d *dcDevice, tracks []MediaTrack, lock sync.Locker, frameServer bool) (*mfVideo, error) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	done, err := mfStart()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	m, err := theMediaDevice()
 	if err != nil {
 		return nil, err

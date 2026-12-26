@@ -14,6 +14,28 @@ import (
 // These run Media Foundation for real: the Media Engine reading the
 // video's samples from its source, decoding them, and showing them.
 
+// Apps may probe codecs before Run creates WebView2 on this thread.
+func TestDecodesBeforeWebView(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	Decodes("avc1.4d400a")
+	Decodes("mp4a.40.2")
+	if hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); int32(hr) < 0 {
+		t.Fatalf("initializing WebView2's COM apartment after Decodes: %#08x", uint32(hr))
+	}
+	defer procCoUninitialize.Call()
+	// A probe in an existing apartment must leave its caller's COM
+	// initialization intact too.
+	Decodes("avc1.4d400a")
+	hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	if int32(hr) >= 0 {
+		defer procCoUninitialize.Call()
+	}
+	if hr != 1 { // S_FALSE: already initialized
+		t.Errorf("Decodes disturbed the caller's COM apartment: %#08x", uint32(hr))
+	}
+}
+
 func TestMediaFoundationDecodes(t *testing.T) {
 	if !Decodes("avc1.4d400a") || !Decodes("mp4a.40.2") {
 		t.Fatal("no H.264 or AAC decoder")
