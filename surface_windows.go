@@ -46,7 +46,15 @@ type dcDevice struct {
 type dcSurface struct {
 	d        *dcDevice
 	root     *comObject
-	children []*comObject // visuals: of images, and of videos (video_windows.go)
+	children []dcChild
+}
+
+// DirectComposition can reuse the address of a released visual immediately
+// when a layer is resized. Keep the Go owner in the comparison so a new
+// visual at the same address still replaces its predecessor in the tree.
+type dcChild struct {
+	visual *comObject
+	owner  any // *dcImage or *mfVideo
 }
 
 type dcImage struct {
@@ -203,16 +211,16 @@ func (s *dcSurface) present(bounds image.Rectangle, order []layerPlacement) erro
 	if err := checkGraphics(s.root.call(visualClip, uintptr(unsafe.Pointer(&clip)))); err != nil {
 		return err
 	}
-	children := make([]*comObject, 0, len(order))
+	children := make([]dcChild, 0, len(order))
 	for _, l := range order {
 		if l.video != nil {
 			if v := l.video.(*mfVideo).place(s.root, l.bounds.Add(bounds.Min), l.fit); v != nil {
-				children = append(children, v)
+				children = append(children, dcChild{v, l.video})
 			}
 			continue
 		}
 		p := l.pixels.(*dcImage)
-		children = append(children, p.visual)
+		children = append(children, dcChild{p.visual, p})
 		r := l.bounds.Add(bounds.Min)
 		matrix := [6]float32{float32(r.Dx()) / float32(p.size.X), 0, 0, float32(r.Dy()) / float32(p.size.Y), float32(r.Min.X), float32(r.Min.Y)}
 		if err := checkGraphics(p.visual.call(visualTransform, uintptr(unsafe.Pointer(&matrix)))); err != nil {
@@ -223,8 +231,8 @@ func (s *dcSurface) present(bounds image.Rectangle, order []layerPlacement) erro
 		if err := checkGraphics(s.root.call(visualRemoveAll)); err != nil {
 			return err
 		}
-		for _, v := range children {
-			if err := checkGraphics(s.root.call(visualAdd, uintptr(unsafe.Pointer(v)), 0, 0)); err != nil {
+		for _, child := range children {
+			if err := checkGraphics(s.root.call(visualAdd, uintptr(unsafe.Pointer(child.visual)), 0, 0)); err != nil {
 				return err
 			}
 		}

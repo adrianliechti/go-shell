@@ -3,6 +3,9 @@
 package livetest
 
 import (
+	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 	"time"
 
@@ -50,11 +53,12 @@ func screenPixel(x, y int) uint32 {
 	return uint32(c)
 }
 
-func TestWebViewBackground(t *testing.T) {
+func visibleTestWindow(t *testing.T, renderer *shell.Renderer) shell.Rect {
+	t.Helper()
 	// /float is transparent except for a red square. Detect that square
 	// first so an inaccessible desktop can't look like a color mismatch.
 	w := create(t, shell.WindowOptions{
-		Path: "/float", BackgroundColor: "#123456",
+		Path: "/float", BackgroundColor: "#123456", Renderer: renderer,
 		Frameless: true, AlwaysOnTop: true, NoActivate: true,
 		Width: 320, Height: 180,
 	})
@@ -69,8 +73,43 @@ func TestWebViewBackground(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	return r
+}
+
+func TestWebViewBackground(t *testing.T) {
+	r := visibleTestWindow(t, nil)
 	if got := screenPixel(r.X+160, r.Y+90); got != 0x563412 {
 		t.Fatalf("WebView2 background COLORREF = %#06x, want 0x563412", got)
+	}
+}
+
+// A header changes height without changing its layer ID or stack order.
+// Check both its new content and the strip exposed when it moves down.
+func TestResizedSurfaceLayer(t *testing.T) {
+	renderer := new(shell.Renderer)
+	r := visibleTestWindow(t, renderer)
+	s, err := renderer.NewSurface()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bounds := image.Rect(0, 0, 320, 180)
+	for i := range 8 {
+		top, height := 0, 82
+		fill, center, edge := color.RGBA{R: 255, A: 255}, uint32(colorRed), uint32(colorRed)
+		if i%2 != 0 {
+			top, height = 20, 84
+			fill, center, edge = color.RGBA{B: 255, A: 255}, colorBlue, 0x563412
+		}
+		im := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), height))
+		draw.Draw(im, im.Rect, image.NewUniform(fill), image.Point{}, draw.Src)
+		layer := shell.Layer{ID: 1, Bounds: im.Rect.Add(image.Pt(0, top)), Updates: []*image.RGBA{im}}
+		if err := s.Present(bounds, []shell.Layer{layer}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "resized layer", func() bool {
+			return screenPixel(r.X+160, r.Y+40) == center && screenPixel(r.X+160, r.Y+10) == edge
+		})
 	}
 }
 
