@@ -174,7 +174,6 @@ func TestFixedRemovesTheSizingFrame(t *testing.T) {
 }
 
 func TestFixedWithMinAndMaxStaysFixed(t *testing.T) {
-	// go-webview2 switches the frame back on for every other size hint.
 	w := create(t, shell.WindowOptions{Fixed: true, MinWidth: 200, MinHeight: 150, MaxWidth: 500, MaxHeight: 400})
 
 	if got := style(w.Handle()) & (wsThickFrame | wsMaximizeBox); got != 0 {

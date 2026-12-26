@@ -4,7 +4,6 @@ package livetest
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -48,6 +47,8 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv("GO_SHELL_LIVE_APP"); mode != "" {
 		var err error
 		switch mode {
+		case "overlay":
+			err = overlayApp()
 		case "click":
 			err = clickOnlyApp(icon.Bytes())
 		case "panel":
@@ -304,17 +305,6 @@ func TestTrayCommands(t *testing.T) {
 	}
 	if err := shell.SetTrayMenu(nil); err != nil || trayAction(false) != 0 {
 		t.Fatalf("failed to clear tray menu: %v", err)
-	}
-}
-
-func runTestApp(t *testing.T, mode string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	child := exec.CommandContext(ctx, os.Args[0])
-	child.Env = append(os.Environ(), "GO_SHELL_LIVE_APP="+mode)
-	if out, err := child.CombinedOutput(); err != nil {
-		t.Fatalf("%s app: %v (%v) %s", mode, err, ctx.Err(), out)
 	}
 }
 

@@ -32,6 +32,13 @@ const (
 // TestMain runs the shell's event loop here, on the main goroutine, and the
 // tests on another one, as an app would use it.
 func TestMain(m *testing.M) {
+	if os.Getenv("GO_SHELL_LIVE_APP") == "overlay" {
+		if err := overlayApp(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if code, ok := runAsSecondInstance(); ok {
 		os.Exit(code)
 	}

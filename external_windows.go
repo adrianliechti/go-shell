@@ -54,9 +54,13 @@ func (a *winApp) profilePath(external bool) string {
 }
 
 // showStatus replaces the page with a status page.
-func (sw *shellWindow) showStatus(s pageStatus) {
+func (sw *shellWindow) showStatus(s pageStatus) error {
 	sw.external.status++
-	sw.view.SetHtml(statusPageHTML(darkMode(), s))
+	if err := sw.navigate(coreNavigateToString, statusPageHTML(darkMode(), s)); err != nil {
+		sw.external.status--
+		return err
+	}
+	return nil
 }
 
 func (c winControl) navigate(address string) error {
@@ -66,18 +70,19 @@ func (c winControl) navigate(address string) error {
 			return err
 		}
 
+		previous := *sw.external
 		sw.external.base = *u
 		sw.external.status = 0
-		sw.view.Navigate(address)
-
+		if err := sw.navigate(coreNavigate, address); err != nil {
+			*sw.external = previous
+			return err
+		}
 		return nil
 	})
 }
 
 func (c winControl) showStatus(s pageStatus) error {
 	return c.do(func(sw *shellWindow) error {
-		sw.showStatus(s)
-
-		return nil
+		return sw.showStatus(s)
 	})
 }

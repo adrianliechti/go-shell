@@ -3,13 +3,27 @@
 package livetest
 
 import (
+	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
 
 	shell "github.com/adrianliechti/go-shell"
 )
+
+func runTestApp(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0])
+	child.Env = append(os.Environ(), "GO_SHELL_LIVE_APP="+mode)
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%s app: %v (%v) %s", mode, err, ctx.Err(), out)
+	}
+}
 
 func create(t *testing.T, opts shell.WindowOptions) *shell.Window {
 	t.Helper()

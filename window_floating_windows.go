@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jchv/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,11 +18,12 @@ var (
 )
 
 const (
-	wsExAppWindow    = 0x00040000
-	wsExTopmost      = 0x00000008
-	wsExNoActivate   = 0x08000000
-	swShowNoActivate = 4
-	wmEraseBkgnd     = 0x0014
+	wsOverlappedWindow = 0x00cf0000
+	wsMaximizeBox      = 0x00010000
+	wsExTopmost        = 0x00000008
+	wsExNoActivate     = 0x08000000
+	swShowNoActivate   = 4
+	wmEraseBkgnd       = 0x0014
 
 	dwmBbEnable     = 0x1
 	dwmBbBlurRegion = 0x2
@@ -42,86 +42,27 @@ func windowLongPtr(hwnd, index uintptr) uintptr {
 	return v
 }
 
-// makeFloating turns a freshly created web view window into the kind the
-// options ask for. The window is cloaked, so the user sees none of the steps.
-// foreground is the window that had the focus before this one was created.
-func (a *winApp) makeFloating(sw *shellWindow, spec windowSpec, foreground uintptr) error {
-	hwnd := sw.hwnd
-
-	sw.floating = true
-	sw.noActivate = spec.NoActivate
-	sw.skipTaskbar = spec.SkipTaskbar
-	sw.transparent = spec.Transparent
-
-	// The taskbar only notices a change of style on a hidden window.
-	procShowWindow.Call(hwnd, swHide)
-
-	style := windowLongPtr(hwnd, gwlStyle)
+// Set all frame and taskbar styles before the first ShowWindow.
+func windowStyles(spec windowSpec, popover bool) (style, exStyle uintptr) {
+	if popover {
+		return wsPopup | wsThickFrame | wsClipChildren, wsExToolWindow
+	}
+	style = wsOverlappedWindow | wsClipChildren
 	if spec.Frameless {
 		style = wsPopup | wsClipChildren
+	} else if spec.Fixed {
+		style &^= wsThickFrame | wsMaximizeBox
 	}
-
-	exStyle := windowLongPtr(hwnd, gwlExStyle)
 	if spec.SkipTaskbar {
-		exStyle = exStyle&^wsExAppWindow | wsExToolWindow
+		exStyle |= wsExToolWindow
 	}
-
 	if spec.AlwaysOnTop {
 		exStyle |= wsExTopmost
 	}
-
 	if spec.NoActivate {
 		exStyle |= wsExNoActivate
 	}
-
-	procSetWindowLongPtr.Call(hwnd, gwlStyle, style)
-	procSetWindowLongPtr.Call(hwnd, gwlExStyle, exStyle)
-
-	// Without its frame the window is as large as the page: the size the frame
-	// added to go-webview2's window has to go.
-	if spec.Frameless {
-		procSetWindowPos.Call(hwnd, 0, 0, 0, uintptr(scaleForDPI(spec.Width)), uintptr(scaleForDPI(spec.Height)), swpNoMove|swpNoZOrder|swpNoActivate|swpFrameChanged)
-	} else {
-		procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpFrameChanged)
-	}
-
-	if spec.AlwaysOnTop {
-		procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-	}
-
-	if spec.Transparent {
-		if err := makeTransparent(sw.chromium, hwnd); err != nil {
-			return fmt.Errorf("shell: make the window transparent: %w", err)
-		}
-	}
-
-	if spec.Hidden {
-		// Like the tray's popover: the window stays hidden, and the web view
-		// is told so, until the first Show.
-		sw.deferred = true
-		sw.reveal.close()
-		setWebViewVisible(sw.chromium, false)
-	} else {
-		cmd := uintptr(swShow)
-		if spec.NoActivate {
-			cmd = swShowNoActivate
-		}
-
-		procShowWindow.Call(hwnd, cmd)
-	}
-
-	// Creating the window may have taken the focus from the app the user was
-	// working in, and hiding or restyling it hands the focus to another of this
-	// app's windows. A window that must not do that gives the focus back, but
-	// only if it is still with this app: the user may have moved on.
-	if spec.NoActivate || spec.Hidden {
-		current, _, _ := procGetForegroundWindow.Call()
-		if shouldRestoreForeground(foreground, hwnd, current, ownsWindow(current)) {
-			procSetForegroundWindow.Call(foreground)
-		}
-	}
-
-	return nil
+	return style, exStyle
 }
 
 // shouldRestoreForeground decides whether a window that must not take the focus
@@ -146,19 +87,17 @@ func ownsWindow(hwnd uintptr) bool {
 
 // makeTransparent lets the page's transparent pixels show the desktop: the
 // web view paints no background, and DWM composites the window with alpha.
-func makeTransparent(chromium *edge.Chromium, hwnd uintptr) error {
-	controller := chromium.GetController()
-	if controller == nil {
-		return fmt.Errorf("the web view has no controller yet")
+func makeTransparent(controller *comObject, hwnd uintptr) error {
+	const controllerPutBackgroundColor = 27
+	iidController2 := comGUID{0xc979903e, 0xd4ca, 0x4228, [8]byte{0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}}
+	var controller2 *comObject
+	if hr := controller.call(0, uintptr(unsafe.Pointer(&iidController2)), uintptr(unsafe.Pointer(&controller2))); int32(hr) < 0 || controller2 == nil {
+		return fmt.Errorf("get WebView2 controller 2: HRESULT %#x", uint32(hr))
 	}
-
-	controller2 := controller.GetICoreWebView2Controller2()
-	if controller2 == nil {
-		return fmt.Errorf("the WebView2 runtime does not support a transparent background")
-	}
-
-	if err := controller2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{}); err != nil {
-		return err
+	defer release(controller2)
+	// COREWEBVIEW2_COLOR is a four-byte ARGB value, passed by value.
+	if hr := controller2.call(controllerPutBackgroundColor, 0); int32(hr) < 0 {
+		return fmt.Errorf("set transparent WebView2 background: HRESULT %#x", uint32(hr))
 	}
 
 	// An empty blur region turns on per-pixel alpha without blurring anything.

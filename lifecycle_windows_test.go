@@ -16,7 +16,7 @@ import (
 type testLifecycleCore struct {
 	comObject
 	source                  string
-	completed, failed       *webViewEventHandler
+	completed, failed       *goObject
 	receivers               map[string]*testReceiver
 	enabled                 []string
 	failFailedAdd, failRecv bool
@@ -24,17 +24,15 @@ type testLifecycleCore struct {
 
 type testReceiver struct {
 	comObject
-	handler  *webViewEventHandler
+	handler  *goObject
 	released bool
 }
 
 var testLifecycleCoreVtbl = [128]uintptr{
 	4: windows.NewCallback(func(c *testLifecycleCore, out **uint16) uintptr {
-		encoded, _ := windows.UTF16PtrFromString(c.source)
-		hr, _, _ := testSHStrDup.Call(uintptr(unsafe.Pointer(encoded)), uintptr(unsafe.Pointer(out)))
-		return hr
+		return testWebViewString(c.source, out)
 	}),
-	15: windows.NewCallback(func(c *testLifecycleCore, h *webViewEventHandler, token *int64) uintptr {
+	15: windows.NewCallback(func(c *testLifecycleCore, h *goObject, token *int64) uintptr {
 		(*comObject)(unsafe.Pointer(h)).call(1)
 		c.completed = h
 		*token = 15
@@ -48,7 +46,7 @@ var testLifecycleCoreVtbl = [128]uintptr{
 		c.completed = nil
 		return 0
 	}),
-	25: windows.NewCallback(func(c *testLifecycleCore, h *webViewEventHandler, token *int64) uintptr {
+	25: windows.NewCallback(func(c *testLifecycleCore, h *goObject, token *int64) uintptr {
 		if c.failFailedAdd {
 			return 0x80004005
 		}
@@ -82,7 +80,7 @@ var testLifecycleCoreVtbl = [128]uintptr{
 
 var testReceiverVtbl = [128]uintptr{
 	2: windows.NewCallback(func(r *testReceiver) uintptr { r.released = true; return 0 }),
-	3: windows.NewCallback(func(r *testReceiver, h *webViewEventHandler, token *int64) uintptr {
+	3: windows.NewCallback(func(r *testReceiver, h *goObject, token *int64) uintptr {
 		(*comObject)(unsafe.Pointer(h)).call(1)
 		r.handler = h
 		*token = 3
@@ -121,7 +119,7 @@ func newTestLifecycleCore(source string) *testLifecycleCore {
 	return &testLifecycleCore{comObject: comObject{vtbl: &testLifecycleCoreVtbl}, source: source, receivers: map[string]*testReceiver{}}
 }
 
-func invokeHandler(h *webViewEventHandler, core, args unsafe.Pointer) uintptr {
+func invokeHandler(h *goObject, core, args unsafe.Pointer) uintptr {
 	runtime.GC() // COM's references must keep the Go handlers alive.
 
 	return (*comObject)(unsafe.Pointer(h)).call(3, uintptr(core), uintptr(args))
@@ -294,9 +292,7 @@ func TestLifecycleReportsTheConsole(t *testing.T) {
 }
 
 func TestLifecycleStopRemovesEverything(t *testing.T) {
-	webViewEventsMu.Lock()
-	before := len(webViewEvents)
-	webViewEventsMu.Unlock()
+	before := webViewHandlerCount()
 
 	core := newTestLifecycleCore("")
 
@@ -311,9 +307,7 @@ func TestLifecycleStopRemovesEverything(t *testing.T) {
 		t.Fatal("native page handlers were not removed")
 	}
 
-	webViewEventsMu.Lock()
-	after := len(webViewEvents)
-	webViewEventsMu.Unlock()
+	after := webViewHandlerCount()
 
 	if after != before {
 		t.Fatalf("Go handler roots leaked: before %d, after %d", before, after)
@@ -326,9 +320,7 @@ func TestLifecycleSetupFailuresUndoWhatWasDone(t *testing.T) {
 		"receiver":       func(c *testLifecycleCore) { c.failRecv = true },
 	} {
 		t.Run(name, func(t *testing.T) {
-			webViewEventsMu.Lock()
-			before := len(webViewEvents)
-			webViewEventsMu.Unlock()
+			before := webViewHandlerCount()
 
 			core := newTestLifecycleCore("")
 			set(core)
@@ -348,9 +340,7 @@ func TestLifecycleSetupFailuresUndoWhatWasDone(t *testing.T) {
 				}
 			}
 
-			webViewEventsMu.Lock()
-			after := len(webViewEvents)
-			webViewEventsMu.Unlock()
+			after := webViewHandlerCount()
 
 			if after != before {
 				t.Fatalf("Go handler roots leaked: before %d, after %d", before, after)

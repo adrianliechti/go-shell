@@ -39,6 +39,12 @@ const (
 var errNoWebView2 = errors.New("failed to create a WebView2 window (is the WebView2 runtime installed?)")
 
 func run(opts Options) error {
+	// The WebView2 environment and every controller live in this apartment.
+	if hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); int32(hr) < 0 {
+		return fmt.Errorf("shell: initialize Windows COM: HRESULT %#x", uint32(hr))
+	}
+	defer procCoUninitialize.Call()
+
 	if opts.AppUserModelID != "" {
 		if err := setAppUserModelID(opts.AppUserModelID); err != nil {
 			return err
@@ -63,8 +69,6 @@ func run(opts Options) error {
 
 	defer a.finish()
 
-	// The popover first: creating a web view window activates it, and the
-	// app window should be the one left active.
 	if opts.Tray != nil {
 		if err := a.startTray(); err != nil {
 			return err

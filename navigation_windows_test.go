@@ -6,8 +6,6 @@ import (
 	"testing"
 	"unsafe"
 
-	webview2 "github.com/jchv/go-webview2"
-	"github.com/jchv/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 )
 
@@ -15,12 +13,12 @@ import (
 // these tests need Windows, but do not create a window or launch a browser.
 type testNavigationCore struct {
 	comObject
-	navigation, popup *webViewEventHandler
+	navigation, popup *goObject
 	failPopup         bool
 }
 
 var testNavigationCoreVtbl = [128]uintptr{
-	7: windows.NewCallback(func(c *testNavigationCore, h *webViewEventHandler, token *int64) uintptr {
+	7: windows.NewCallback(func(c *testNavigationCore, h *goObject, token *int64) uintptr {
 		(*comObject)(unsafe.Pointer(h)).call(1)
 		c.navigation = h
 		*token = 101
@@ -34,7 +32,7 @@ var testNavigationCoreVtbl = [128]uintptr{
 		c.navigation = nil
 		return 0
 	}),
-	44: windows.NewCallback(func(c *testNavigationCore, h *webViewEventHandler, token *int64) uintptr {
+	44: windows.NewCallback(func(c *testNavigationCore, h *goObject, token *int64) uintptr {
 		if c.failPopup {
 			return 0x80004005
 		}
@@ -59,18 +57,9 @@ type testNavigationArgs struct {
 	cancelled, handled bool
 }
 
-var testSHStrDup = windows.NewLazySystemDLL("shlwapi.dll").NewProc("SHStrDupW")
-
 var testNavigationArgsVtbl = [128]uintptr{
 	3: windows.NewCallback(func(a *testNavigationArgs, out **uint16) uintptr {
-		encoded, err := windows.UTF16PtrFromString(a.uri)
-		if err != nil {
-			return 0x80070057
-		}
-		// Like WebView2's get_Uri, SHStrDupW returns a string allocated
-		// with CoTaskMemAlloc, which navigationURI must release.
-		hr, _, _ := testSHStrDup.Call(uintptr(unsafe.Pointer(encoded)), uintptr(unsafe.Pointer(out)))
-		return hr
+		return testWebViewString(a.uri, out)
 	}),
 	6: windows.NewCallback(func(a *testNavigationArgs, handled uintptr) uintptr {
 		a.handled = handled != 0
@@ -138,9 +127,7 @@ func TestNativeNavigationRouting(t *testing.T) {
 func TestNavigationSubscriptionCleanup(t *testing.T) {
 	base, _ := url.Parse("http://127.0.0.1:8080")
 	for _, fail := range []bool{false, true} {
-		webViewEventsMu.Lock()
-		before := len(webViewEvents)
-		webViewEventsMu.Unlock()
+		before := webViewHandlerCount()
 		core := &testNavigationCore{comObject: comObject{vtbl: &testNavigationCoreVtbl}, failPopup: fail}
 		stop, err := subscribeNavigation(&core.comObject, base, func(func()) {}, func(string) {}, func(string) {})
 		if (err != nil) != fail {
@@ -152,26 +139,21 @@ func TestNavigationSubscriptionCleanup(t *testing.T) {
 		if core.navigation != nil || core.popup != nil {
 			t.Fatal("native handlers were not removed")
 		}
-		webViewEventsMu.Lock()
-		after := len(webViewEvents)
-		webViewEventsMu.Unlock()
+		after := webViewHandlerCount()
 		if after != before {
 			t.Fatalf("Go handler roots leaked: before %d, after %d", before, after)
 		}
 	}
 }
 
-func TestWebViewCoreCompatibilityChecks(t *testing.T) {
-	type wrapper struct {
-		webview2.WebView
-		browser any
-	}
-	for _, w := range []webview2.WebView{
-		nil, (*wrapper)(nil), &wrapper{}, &wrapper{browser: "unexpected"},
-		&wrapper{browser: (*edge.Chromium)(nil)}, &wrapper{browser: &edge.Chromium{}},
-	} {
-		if _, err := webViewCore(w); err == nil {
-			t.Errorf("webViewCore(%T) accepted an uninitialized/unsupported wrapper", w)
+func webViewHandlerCount() int {
+	goObjectsMu.Lock()
+	defer goObjectsMu.Unlock()
+	n := 0
+	for h := range goObjects {
+		if h.vtbl == webViewEventVtbl || h.vtbl == webViewCompletedVtbl {
+			n++
 		}
 	}
+	return n
 }

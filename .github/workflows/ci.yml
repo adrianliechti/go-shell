@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +28,34 @@ jobs:
           go-version-file: go.mod
       - name: Build
         run: go build ./...
-      - name: Vet (macOS)
+      - name: Check Go dependencies
         if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          go mod tidy -diff
+          go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all |
+            while read -r module; do
+              case "$module" in
+                golang.org/x/*|'') ;;
+                *) echo "Unexpected Go module $module"; exit 1 ;;
+              esac
+            done
+      - name: Package and verify the macOS app
+        if: runner.os == 'macOS'
+        run: |
+          go run ./cmd/appbundle -os darwin -name Example -id com.example.go-shell -package ./example -out "$RUNNER_TEMP/bundle"
+          codesign --verify --deep --strict "$RUNNER_TEMP/bundle/Example.app"
+      - name: Cross-compile Windows apps from macOS
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          for arch in amd64 arm64; do
+            go run ./cmd/appbundle -os windows -arch "$arch" -name Example -package ./example -out "$RUNNER_TEMP/$arch"
+          done
+          GO_SHELL_WINDOWS_BUILDS="$RUNNER_TEMP" go test -count=1 -run '^TestLinkedExample$' ./internal/winres
+      - name: Vet
+        if: runner.os != 'Windows'
         run: go vet -tags=shell_live ./...
       # Window procedures receive pointers as uintptr parameters (lParam);
       # converting them back is what Win32 requires, and what unsafeptr
@@ -38,4 +64,8 @@ jobs:
         if: runner.os == 'Windows'
         run: go vet -unsafeptr=false ./...
       - name: Test with native web views
+        if: runner.os != 'Linux'
         run: go test -tags=shell_live -count=1 ./...
+      - name: Test portable packages and unsupported-platform behavior
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...

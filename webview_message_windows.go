@@ -1,0 +1,92 @@
+package shell
+
+import (
+	"encoding/json"
+	"net/url"
+)
+
+const (
+	coreAddWebMessageReceived = 34
+	messageGetSource          = 3
+	messageGetJSON            = 4
+)
+
+var iidWebMessageReceived = comGUID{0x57213f19, 0x00e6, 0x49fa, [8]byte{0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2}}
+
+// Document scripts also run in child frames. Only the top-level app page
+// should receive the shell environment and drive the native window.
+func windowScript(overlay, popover bool) string {
+	script := shellEnvironmentScript("windows", overlay)
+	if popover {
+		script += trayScript
+	} else {
+		script += revealScript
+	}
+	if overlay {
+		script += windowDragScript
+	}
+	return `if (window === window.top) {` + script + `}`
+}
+
+type webMessage struct {
+	Action string `json:"shell"`
+	Height int    `json:"height"`
+}
+
+func subscribeWebMessages(core *comObject, base *url.URL, handle func(webMessage)) (func(), error) {
+	return subscribeWebViewEvent(core, coreAddWebMessageReceived, iidWebMessageReceived, "WebMessageReceived", func(args *comObject) uintptr {
+		// A navigation can be in progress. Check the sending document.
+		source, hr := webViewString(args, messageGetSource)
+		if int32(hr) < 0 || !isAppNavigation(base, source) {
+			return hr
+		}
+		raw, hr := webViewString(args, messageGetJSON)
+		if int32(hr) < 0 {
+			return hr
+		}
+		var msg webMessage
+		if err := json.Unmarshal([]byte(raw), &msg); err == nil && msg.Action != "" {
+			// Dragging and system menus can enter modal message loops. Wait
+			// for the WebView2 event to return before acting on the message.
+			dispatch(func() { handle(msg) })
+		}
+		return sOK
+	})
+}
+
+func (sw *shellWindow) handleWebMessage(msg webMessage) {
+	if sw.closed {
+		return
+	}
+	if sw.popover {
+		switch msg.Action {
+		case "tray-height":
+			if msg.Height > 0 && msg.Height < 1<<20 {
+				sw.app.setPopoverHeight(msg.Height)
+			}
+		case "tray-close":
+			sw.app.hidePopover()
+		}
+		return
+	}
+	if msg.Action == "reveal" {
+		sw.reveal()
+		return
+	}
+	if f := lookupFrame(sw.hwnd); f != nil {
+		switch msg.Action {
+		case "titlebar":
+			sw.eval(titleBarPushScript(f.insets()))
+		case "drag":
+			beginWindowDrag(sw.hwnd, cursorPosition())
+		case "toggle-maximize":
+			if isZoomed(sw.hwnd) {
+				f.sysCommand(scRestore)
+			} else {
+				f.sysCommand(scMaximize)
+			}
+		case "system-menu":
+			showSystemMenu(sw.hwnd, cursorPosition())
+		}
+	}
+}

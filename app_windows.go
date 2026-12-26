@@ -12,10 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The Windows shell runs its own message loop, like the macOS one runs
-// NSApplication: go-webview2's loop belongs to a single web view and ends the
-// app when any of its windows is destroyed, which suits neither several
-// windows nor a tray that outlives them.
+// All windows, including the tray popover, share the app's message loop.
 //
 // Everything native happens on the main thread. Other goroutines hand work to
 // it through a queue that a hidden app window drains when it receives
@@ -44,7 +41,7 @@ const (
 	wmDisplayChange = 0x007E
 	spiSetWorkArea  = 0x002F // wParam of the WM_SETTINGCHANGE that follows a taskbar move
 	wmNCDestroy     = 0x0082
-	wmApp           = 0x8000 // go-webview2's Dispatch posts it to the thread
+	wmApp           = 0x8000
 	wmShellWake     = wmApp + 0x40
 	wmTrayCallback  = wmApp + 0x41
 	waInactive      = 0
@@ -257,36 +254,35 @@ func (a *winApp) start() error {
 // loop runs until the app quits: on request, or when the last window closes
 // and there is no tray to keep it running.
 func (a *winApp) loop() {
-	var m winMsg
-
 	for !a.done() {
-		r, _, _ := procGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-
-		switch int32(r) {
-		case -1:
+		if err := pumpMessage(); err != nil {
 			return
-		case 0:
-			// WM_QUIT. The shell does not post it; ending the loop is decided
-			// by done alone.
-			continue
 		}
+	}
+}
 
-		if m.Hwnd == 0 {
-			if m.Message == wmApp {
-				a.drainWebViews()
-			}
-			continue
-		}
-
-		// As go-webview2's own loop does, so keyboard handling is unchanged.
+// pumpMessage is also used while waiting for WebView2 startup callbacks.
+// The UI thread must keep dispatching messages for those callbacks to run.
+func pumpMessage() error {
+	var m winMsg
+	r, _, err := procGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+	switch int32(r) {
+	case -1:
+		return fmt.Errorf("GetMessage: %w", err)
+	case 0:
+		// A WM_QUIT during a nested message loop must also stop the outer one.
+		quitRequested.Store(true)
+		return errWindowNotRunning
+	}
+	if m.Hwnd != 0 {
 		root, _, _ := procGetAncestor.Call(m.Hwnd, gaRoot)
 		if handled, _, _ := procIsDialogMessage.Call(root, uintptr(unsafe.Pointer(&m))); handled != 0 {
-			continue
+			return nil
 		}
-
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
 	}
+	return nil
 }
 
 func (a *winApp) done() bool {
@@ -318,25 +314,6 @@ func (a *winApp) drain() {
 
 		for _, r := range requests {
 			r.result <- a.handleRequest(r)
-		}
-	}
-
-	a.drainWebViews()
-}
-
-// drainWebViews runs what go-webview2 queued for each web view.
-func (a *winApp) drainWebViews() {
-	views := append([]*shellWindow(nil), a.windows...)
-	if a.popover != nil {
-		views = append(views, a.popover.window)
-	}
-
-	for _, sw := range views {
-		if sw.closed {
-			continue
-		}
-		for _, fn := range sw.takeDispatched() {
-			fn()
 		}
 	}
 }

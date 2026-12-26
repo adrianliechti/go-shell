@@ -13,9 +13,8 @@ import (
 // frame removes the native caption from the WebView2 window and puts back what
 // removing it takes away.
 //
-// go-webview2 owns the window procedure, so the frame subclasses it: our
-// procedure handles the frame messages and forwards everything else to the
-// original, leaving go-webview2's own resize, focus and close handling intact.
+// The frame subclasses the host window and forwards everything except
+// frame messages to the shell's window procedure.
 //
 // Only the top edge becomes client area. The left, right and bottom borders stay
 // non-client, so Windows keeps hit-testing and drawing them — the window resizes,

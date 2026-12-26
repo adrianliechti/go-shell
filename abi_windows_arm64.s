@@ -13,11 +13,11 @@ TEXT ·callDoubleAddr(SB),NOSPLIT,$0-8
 	RET
 
 // Each entry passes the offset of its corresponding Go callback in R9.
-// All Media Foundation callbacks here take at most eight integer/pointer
+// All COM callbacks here take at most eight integer/pointer
 // arguments, so no stack arguments need to move.
-#define SLOT(n) MOVD $((16+n)*8), R9; B invokeMedia<>(SB)
+#define SLOT(n) MOVD $((16+n)*8), R9; B invokeCOM<>(SB)
 
-TEXT mediaCallbacks<>(SB),NOSPLIT|NOFRAME,$0-0
+TEXT comCallbacks<>(SB),NOSPLIT|NOFRAME,$0-0
 	SLOT(0)
 	SLOT(1)
 	SLOT(2)
@@ -39,7 +39,7 @@ TEXT mediaCallbacks<>(SB),NOSPLIT|NOFRAME,$0-0
 // entry saves the integer registers but can clobber these registers.
 // Keep the frame record inside our stack allocation. The callback uses
 // the word immediately below the incoming SP for its last argument.
-TEXT invokeMedia<>(SB),NOSPLIT|NOFRAME,$0-0
+TEXT invokeCOM<>(SB),NOSPLIT|NOFRAME,$0-0
 	STP.W (R29, R30), -80(RSP)
 	MOVD RSP, R29
 	MOVD (R0), R8
@@ -56,7 +56,7 @@ TEXT invokeMedia<>(SB),NOSPLIT|NOFRAME,$0-0
 	LDP.P 80(RSP), (R29, R30)
 	RET
 
-TEXT ·mediaCallbacksAddr(SB),NOSPLIT,$0-8
-	MOVD $mediaCallbacks<>(SB), R0
+TEXT ·comCallbacksAddr(SB),NOSPLIT,$0-8
+	MOVD $comCallbacks<>(SB), R0
 	MOVD R0, ret+0(FP)
 	RET

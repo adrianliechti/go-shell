@@ -2,8 +2,6 @@
 
 package shell
 
-import webview2 "github.com/jchv/go-webview2"
-
 // The WebView2 widget is a child window covering the whole client area, so the
 // title-bar strip is web content and every pointer event in it goes to the page,
 // not to the frame. Dragging, double-click-to-maximize and the system menu are
@@ -15,8 +13,8 @@ import webview2 "github.com/jchv/go-webview2"
 // when handling the callback because browser screen coordinates are CSS pixels,
 // not the physical pixels expected by non-client messages and TrackPopupMenu.
 const windowDragScript = `(() => {
-	if (window.__shellWindowDragInstalled) return;
-	window.__shellWindowDragInstalled = true;
+	const post = (shell) => window.chrome.webview.postMessage({shell});
+	post('titlebar');
 
 	const isDragRegion = (target) =>
 		target instanceof Element &&
@@ -27,41 +25,18 @@ const windowDragScript = `(() => {
 		event.preventDefault();
 		// A double-click toggles maximize, matching a native caption.
 		if (event.detail === 2) {
-			__shellWindowMaximizeToggle();
+			post('toggle-maximize');
 			return;
 		}
-		__shellWindowDrag();
+		post('drag');
 	}, true);
 
 	document.addEventListener('contextmenu', (event) => {
 		if (!isDragRegion(event.target)) return;
 		event.preventDefault();
-		__shellWindowSystemMenu();
+		post('system-menu');
 	}, true);
 })();`
-
-// bindWindowDrag exposes the callbacks windowDragScript uses.
-func bindWindowDrag(w webview2.WebView, hwnd uintptr) {
-	w.Bind("__shellWindowDrag", func() {
-		beginWindowDrag(hwnd, cursorPosition())
-	})
-
-	w.Bind("__shellWindowMaximizeToggle", func() {
-		cmd := uintptr(scMaximize)
-
-		if isZoomed(hwnd) {
-			cmd = scRestore
-		}
-
-		procPostMessage.Call(hwnd, wmSysCommand, cmd, 0)
-	})
-
-	w.Bind("__shellWindowSystemMenu", func() {
-		showSystemMenu(hwnd, cursorPosition())
-	})
-
-	w.Init(windowDragScript)
-}
 
 // beginWindowDrag hands the press to Windows as a caption drag, which is what
 // gives the gesture everything a native title bar has: the snap layouts, the

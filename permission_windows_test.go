@@ -9,28 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type testPermissionCore struct {
-	comObject
-	handler *webViewEventHandler
-}
-
-var testPermissionCoreVtbl = [128]uintptr{
-	23: windows.NewCallback(func(c *testPermissionCore, h *webViewEventHandler, token *int64) uintptr {
-		(*comObject)(unsafe.Pointer(h)).call(1)
-		c.handler = h
-		*token = 303
-		return 0
-	}),
-	24: windows.NewCallback(func(c *testPermissionCore, token uintptr) uintptr {
-		if token != 303 {
-			return 0x80070057
-		}
-		(*comObject)(unsafe.Pointer(c.handler)).call(2)
-		c.handler = nil
-		return 0
-	}),
-}
-
 type testPermissionArgs struct {
 	comObject
 	uri   string
@@ -40,12 +18,7 @@ type testPermissionArgs struct {
 
 var testPermissionArgsVtbl = [128]uintptr{
 	3: windows.NewCallback(func(a *testPermissionArgs, out **uint16) uintptr {
-		encoded, err := windows.UTF16PtrFromString(a.uri)
-		if err != nil {
-			return 0x80070057
-		}
-		hr, _, _ := testSHStrDup.Call(uintptr(unsafe.Pointer(encoded)), uintptr(unsafe.Pointer(out)))
-		return hr
+		return testWebViewString(a.uri, out)
 	}),
 	4: windows.NewCallback(func(a *testPermissionArgs, kind *uint32) uintptr {
 		*kind = a.kind
@@ -75,7 +48,7 @@ func TestPermissionPolicy(t *testing.T) {
 		{"other permissions keep the default", true, "http://127.0.0.1:8080/", geolocation, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			core := &testPermissionCore{comObject: comObject{vtbl: &testPermissionCoreVtbl}}
+			core := newTestEventSource(23)
 			stop, err := subscribePermissions(&core.comObject, base, test.microphone)
 			if err != nil {
 				t.Fatal(err)
@@ -93,5 +66,20 @@ func TestPermissionPolicy(t *testing.T) {
 				t.Fatal("native handler was not removed")
 			}
 		})
+	}
+}
+
+func TestExternalWindowDeniesAllPermissions(t *testing.T) {
+	core := newTestEventSource(23)
+	stop, err := subscribePermissions(&core.comObject, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	for _, kind := range []uint32{permissionKindMicrophone, permissionKindCamera, 3, 6, 999} {
+		args := &testPermissionArgs{comObject: comObject{vtbl: &testPermissionArgsVtbl}, uri: "https://example.com/", kind: kind}
+		if hr := core.invoke(&args.comObject); hr != sOK || args.state != permissionStateDeny {
+			t.Errorf("permission %d: HRESULT %#x, state %d, want deny", kind, hr, args.state)
+		}
 	}
 }

@@ -240,13 +240,6 @@ func (v *mfVideo) playback(p Playback) {
 	}
 }
 
-func boolArg(b bool) uintptr {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // close runs with the renderer's lock held (or before the video exists).
 func (v *mfVideo) close() {
 	v.mu.Lock()

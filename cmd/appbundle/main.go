@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -193,10 +194,8 @@ func buildWindows(name, pkg, description, company, out, arch string, icon image.
 	// Remove the .syso even when the build fails (log.Fatal skips defers):
 	// a stray leftover would silently be linked into plain `go build` runs.
 	buildErr := runEnvErr(buildEnv, "go", "build", "-trimpath", "-ldflags=-s -w -H windowsgui", "-o", exe, pkgPath(pkg))
-	os.Remove(syso)
-
-	if buildErr != nil {
-		log.Fatal(buildErr)
+	if err := errors.Join(buildErr, os.Remove(syso)); err != nil {
+		log.Fatal(err)
 	}
 
 	log.Printf("built %s", exe)

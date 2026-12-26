@@ -3,17 +3,13 @@ package shell
 import (
 	"fmt"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 // Slots in the stable WebView2 COM interfaces (IUnknown occupies 0..2).
 const (
 	coreGetSource                  = 4
 	coreAddNavigationCompleted     = 15
-	coreRemoveNavigationCompleted  = 16
 	coreAddProcessFailed           = 25
-	coreRemoveProcessFailed        = 26
 	coreCallDevToolsProtocolMethod = 36
 	coreGetDevToolsEventReceiver   = 42
 
@@ -23,9 +19,7 @@ const (
 	completedGetWebErrorStatus = 4
 	processFailedGetKind       = 3
 	receiverAddEvent           = 3
-	receiverRemoveEvent        = 4
-	// The parameters of a DevTools event are a string getter at slot 3, like the
-	// address of a navigation: navigationURI reads both.
+	devToolsGetParams          = 3
 )
 
 var (
@@ -36,12 +30,8 @@ var (
 
 // coreSource is the address the web view shows.
 func coreSource(core *comObject) string {
-	var raw *uint16
-	if hr := core.call(coreGetSource, uintptr(unsafe.Pointer(&raw))); int32(hr) < 0 || raw == nil {
-		return ""
-	}
-
-	return takeString(raw)
+	source, _ := webViewString(core, coreGetSource)
+	return source
 }
 
 // subscribeLifecycle registers what is asked for: page events, console
@@ -79,7 +69,7 @@ func subscribeLifecycle(core *comObject, onPage func(PageEvent), onConsole func(
 }
 
 func subscribePageEvents(core *comObject, onPage func(PageEvent)) (func(), error) {
-	completed := newWebViewEventHandler(iidNavigationCompleted, func(args *comObject) uintptr {
+	stopCompleted, err := subscribeWebViewEvent(core, coreAddNavigationCompleted, iidNavigationCompleted, "NavigationCompleted", func(args *comObject) uintptr {
 		var success, status int32
 
 		args.call(completedGetIsSuccess, uintptr(unsafe.Pointer(&success)))
@@ -99,9 +89,11 @@ func subscribePageEvents(core *comObject, onPage func(PageEvent)) (func(), error
 
 		return 0
 	})
-	defer completed.release()
+	if err != nil {
+		return nil, err
+	}
 
-	failed := newWebViewEventHandler(iidProcessFailed, func(args *comObject) uintptr {
+	stopFailed, err := subscribeWebViewEvent(core, coreAddProcessFailed, iidProcessFailed, "ProcessFailed", func(args *comObject) uintptr {
 		var kind int32
 
 		args.call(processFailedGetKind, uintptr(unsafe.Pointer(&kind)))
@@ -112,22 +104,13 @@ func subscribePageEvents(core *comObject, onPage func(PageEvent)) (func(), error
 
 		return 0
 	})
-	defer failed.release()
-
-	var completedToken, failedToken int64
-
-	if hr := core.call(coreAddNavigationCompleted, uintptr(unsafe.Pointer(completed)), uintptr(unsafe.Pointer(&completedToken))); int32(hr) < 0 {
-		return nil, fmt.Errorf("subscribe NavigationCompleted: HRESULT %#x", uint32(hr))
+	if err != nil {
+		stopCompleted()
+		return nil, err
 	}
-
-	if hr := core.call(coreAddProcessFailed, uintptr(unsafe.Pointer(failed)), uintptr(unsafe.Pointer(&failedToken))); int32(hr) < 0 {
-		core.call(coreRemoveNavigationCompleted, uintptr(completedToken))
-		return nil, fmt.Errorf("subscribe ProcessFailed: HRESULT %#x", uint32(hr))
-	}
-
 	return func() {
-		core.call(coreRemoveProcessFailed, uintptr(failedToken))
-		core.call(coreRemoveNavigationCompleted, uintptr(completedToken))
+		stopFailed()
+		stopCompleted()
 	}, nil
 }
 
@@ -172,31 +155,20 @@ func subscribeProtocolEvent(core *comObject, method string, onEvent func(params 
 		return nil, fmt.Errorf("get the %s receiver: HRESULT %#x", method, uint32(hr))
 	}
 
-	handler := newWebViewEventHandler(iidDevToolsEvent, func(args *comObject) uintptr {
-		if params, hr := navigationURI(args); int32(hr) >= 0 {
+	stop, err := subscribeWebViewEvent(receiver, receiverAddEvent, iidDevToolsEvent, method, func(args *comObject) uintptr {
+		if params, hr := webViewString(args, devToolsGetParams); int32(hr) >= 0 {
 			onEvent(params)
 		}
 
 		return 0
 	})
-	defer handler.release()
-
-	var token int64
-
-	if hr := receiver.call(receiverAddEvent, uintptr(unsafe.Pointer(handler)), uintptr(unsafe.Pointer(&token))); int32(hr) < 0 {
-		receiver.call(comRelease)
-		return nil, fmt.Errorf("subscribe %s: HRESULT %#x", method, uint32(hr))
+	if err != nil {
+		release(receiver)
+		return nil, err
 	}
 
 	return func() {
-		receiver.call(receiverRemoveEvent, uintptr(token))
-		receiver.call(comRelease)
+		stop()
+		release(receiver)
 	}, nil
-}
-
-// takeString reads a string WebView2 allocated and frees it.
-func takeString(raw *uint16) string {
-	defer windows.CoTaskMemFree(unsafe.Pointer(raw))
-
-	return windows.UTF16PtrToString(raw)
 }

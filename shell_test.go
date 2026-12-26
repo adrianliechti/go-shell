@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -9,6 +10,25 @@ import (
 	"testing"
 	"time"
 )
+
+func TestUnsupportedRunReleasesRendererAndShutsDown(t *testing.T) {
+	if desktopSupported {
+		t.Skip("requires a platform without a native web view")
+	}
+	var renderer Renderer
+	shutdowns := 0
+	for i, opts := range []Options{{Handler: http.NotFoundHandler()}, {URL: "http://127.0.0.1/"}} {
+		opts.Title = "test"
+		opts.Renderer = &renderer
+		opts.OnShutdown = func() { shutdowns++ }
+		if err := Run(opts); !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("Run %d = %v, want ErrUnsupported", i+1, err)
+		}
+		if running.Load() || shutdowns != i+1 {
+			t.Fatalf("after Run %d: running = %t, shutdowns = %d", i+1, running.Load(), shutdowns)
+		}
+	}
+}
 
 func TestPrepareShutdownRunsCallbackOnce(t *testing.T) {
 	calls := 0

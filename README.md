@@ -4,6 +4,17 @@ A desktop shell for Go web apps. Each native window hosts WKWebView on
 macOS or WebView2 on Windows 11. The page talks to its backend over HTTP and
 WebSocket. Links leaving the app's origin open in the default browser.
 
+The shell and its packaging tool use only the Go standard library and
+`golang.org/x/` packages. Windows builds use pure Go. At run time they
+load the installed [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+directly, so the app ships without a separate loader DLL.
+
+The Windows host looks for the Evergreen runtime installed by Edge Update.
+To use a fixed runtime, set `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` to its
+absolute local directory. The host calls Microsoft's
+[internal environment factory](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createwebviewenvironmentwithoptionsinternal),
+which may change in a future runtime release.
+
 See the [desktop API](#desktop-api) for window controls, displays, overlays
 and external pages. [Tray actions](#click-handler-and-native-menu) and
 [system integration](#shortcuts-launches-and-system-events) work on both
@@ -642,13 +653,41 @@ go tool appbundle -name App -id com.example.app -description "..." -company "...
   package for the duration of the build and removed afterwards. Note that a
   plain `go build` without the tool yields an exe without icon or manifest.
 
+### Cross-compiling Windows apps on macOS
+
+Run the packaging tool on the Mac and pass the Windows target to it.
+Both amd64 and arm64 work without a Windows SDK or C cross-compiler.
+From this repository's root, build the example with
+
+```sh
+CGO_ENABLED=0 go run ./cmd/appbundle -os windows -arch amd64 -name Example -package ./example -out ./example/build/amd64
+CGO_ENABLED=0 go run ./cmd/appbundle -os windows -arch arm64 -name Example -package ./example -out ./example/build/arm64
+GO_SHELL_WINDOWS_BUILDS="$PWD/example/build" go test -count=1 ./internal/winres
+```
+
+The last command checks the icon, manifest and version information inside
+both executables without launching them.
+
+For a plain executable, use `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o Example.exe ./example`.
+The native macOS build still uses cgo and the Xcode command line tools.
+
 ## Testing
 
-Run `go test ./...` for the standard suite. Windows runs real WebView2
-tests as part of that command. On macOS run the native AppKit and WebKit
-tests from a logged-in desktop session. They open temporary windows and
-register a shortcut. Use `-short` to skip the deliberately unresponsive page.
+Run `go test ./...` for the standard suite. Windows includes real WebView2
+tests in that command. Run them in a logged-in desktop session, such as
+Remote Desktop. A noninteractive service session lacks the taskbar and
+desktop composition that the tests exercise.
+
+On macOS, enable the AppKit and WebKit tests with `shell_live`. The native
+tests open temporary windows and register a shortcut. Use `-short` to skip
+the deliberately unresponsive page.
 
 ```sh
 go test -tags=shell_live -count=1 ./livetest
 ```
+
+[CI](.github/workflows/ci.yml) builds, vets and tests on macOS, Windows
+and Linux. macOS verifies the signed app bundle, cross-compiles both Windows
+architectures and checks the module list. macOS and Windows run the native
+suite. Linux runs the portable tests under the race detector and checks that
+unsupported desktop features return the expected errors.

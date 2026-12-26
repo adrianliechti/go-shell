@@ -7,7 +7,7 @@ import (
 )
 
 func callDoubleAddr() uintptr
-func mediaCallbacksAddr() uintptr
+func comCallbacksAddr() uintptr
 
 // The Windows ARM64 syscall bridge supplies integer arguments only.
 func (o *comObject) callDouble(slot int, v float64) uintptr {
@@ -15,16 +15,16 @@ func (o *comObject) callDouble(slot int, v float64) uintptr {
 	return r
 }
 
-// Each COM slot points at a two-instruction entry in mediaCallbacks.
+// Each COM slot points at a two-instruction entry in comCallbacks.
 // Its Go callback lives at the same index in the second half of the
 // table. The Go object keeps the whole allocation live.
-func mediaVtable(callbacks []uintptr) *uintptr {
-	const slots = 16 // keep in sync with mediaCallbacks
+func callbackTable(callbacks []uintptr) *uintptr {
+	const slots = 16 // keep in sync with comCallbacks
 	if len(callbacks) > slots {
-		panic("shell: too many Media Foundation methods")
+		panic("shell: too many COM methods")
 	}
 	table := new([2 * slots]uintptr)
-	base := mediaCallbacksAddr()
+	base := comCallbacksAddr()
 	for i, callback := range callbacks {
 		table[i] = base + uintptr(i)*8
 		table[slots+i] = callback

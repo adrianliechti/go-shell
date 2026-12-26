@@ -7,10 +7,6 @@ import (
 	"unsafe"
 )
 
-// Win32 surface used by the custom frame. go-webview2 has an internal w32
-// package, but it is internal, so the handful of procedures and structures the
-// overlay needs are declared here.
-
 var (
 	gdi32 = syscall.NewLazyDLL("gdi32.dll")
 
@@ -110,10 +106,6 @@ const (
 	wsClipSiblings = 0x04000000
 
 	smCyCaption      = 4
-	smCxMinTrack     = 34
-	smCyMinTrack     = 35
-	smCxMaxTrack     = 59
-	smCyMaxTrack     = 60
 	smCxSizeFrame    = 32
 	smCySizeFrame    = 33
 	smCxPaddedBorder = 92

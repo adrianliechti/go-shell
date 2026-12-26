@@ -3,26 +3,10 @@ package shell
 import (
 	"fmt"
 	"strings"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
-
-var (
-	ole32                = syscall.NewLazyDLL("ole32.dll")
-	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize   = ole32.NewProc("CoUninitialize")
-	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
-	procCoTaskMemFree    = ole32.NewProc("CoTaskMemFree")
-)
-
-type comGUID struct {
-	Data1 uint32
-	Data2 uint16
-	Data3 uint16
-	Data4 [8]byte
-}
 
 var (
 	clsidFileOpenDialog = comGUID{0xdc1c5a9c, 0xe88a, 0x4dde, [8]byte{0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7}}
@@ -32,9 +16,6 @@ var (
 )
 
 const (
-	coinitApartmentThreaded = 0x2
-	clsctxInprocServer      = 0x1
-
 	fosOverwritePrompt  = 0x2
 	fosNoChangeDir      = 0x8
 	fosAllowMultiSelect = 0x200
@@ -54,25 +35,12 @@ const (
 	comGetResults          = 27
 	comGetCount            = 7
 	comGetItemAt           = 8
-	comRelease             = 2
 	comShow                = 3
 	comSetOptions          = 9
 	comSetTitle            = 17
 	comGetResult           = 20
 	comGetDisplayName      = 5
 )
-
-// comObject is a COM interface pointer: its vtable, seen as an array long
-// enough for the interfaces called (IMFMediaEngineEx has 80 methods).
-type comObject struct {
-	vtbl *[128]uintptr
-}
-
-//go:uintptrescapes
-func (o *comObject) call(slot int, args ...uintptr) uintptr {
-	r, _, _ := syscall.SyscallN(o.vtbl[slot], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
-	return r
-}
 
 // runDialog runs the modal loop on the UI thread, owned by the window in
 // front; with no window open (only a tray) the dialog has no owner.

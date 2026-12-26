@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"math"
 	"syscall"
 	"time"
 	"unsafe"
@@ -78,22 +77,13 @@ const (
 // trayScript is the popover page's side of the tray, as on macOS: it reports
 // the height of the root element's box, the page's content height, whenever it
 // changes, and asks to close the popover on an Escape the page left unhandled.
-// It posts with go-webview2's Bind protocol directly, which works before the
-// bound function's wrapper is installed.
 const trayScript = `(() => {
- if (window !== window.top) return;
- const post = (m) => {
-  const id = -2;
-  const rpc = window._rpc = window._rpc || {nextSeq: 1};
-  rpc[id] = {resolve: () => {}, reject: () => {}};
-  window.chrome.webview.postMessage(JSON.stringify({id: id, method: '__shellTray', params: [m]}));
- };
  let last = 0;
  const report = () => {
   const h = Math.ceil(document.documentElement.getBoundingClientRect().height);
   if (h > 0 && h !== last) {
    last = h;
-   post(h);
+   window.chrome.webview.postMessage({shell: 'tray-height', height: h});
   }
  };
  const observe = () => new ResizeObserver(report).observe(document.documentElement);
@@ -101,7 +91,7 @@ const trayScript = `(() => {
  else document.addEventListener('readystatechange', observe, {once: true});
  window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') setTimeout(() => {
-   if (!e.defaultPrevented) post('close');
+   if (!e.defaultPrevented) window.chrome.webview.postMessage({shell: 'tray-close'});
   });
  });
 })();`
@@ -518,44 +508,24 @@ func (a *winApp) openPopover() error {
 		Title: a.opts.Title, Microphone: a.opts.Microphone,
 		Width: a.opts.Tray.Width, Height: a.opts.Tray.Height,
 	}
-	sw, err := a.newWebView(windowSpec{WindowOptions: opts})
+	sw, err := a.newWebView(windowSpec{WindowOptions: opts}, true)
 	if err != nil {
 		return err
 	}
 
-	sw.popover = true
 	hwnd := sw.hwnd
-	p := &popover{window: sw}
-
-	// go-webview2 showed the window (cloaked). Hide it, then turn it into a
-	// borderless tool window: no caption, no taskbar button. The sizing frame
-	// stays for the system shadow and rounded corners; the shell's window
-	// procedure gives all of it to the page.
-	procShowWindow.Call(hwnd, swHide)
-	procSetWindowLongPtr.Call(hwnd, gwlStyle, wsPopup|wsThickFrame|wsClipChildren)
-	procSetWindowLongPtr.Call(hwnd, gwlExStyle, wsExToolWindow)
-
+	// Keep the sizing frame for the shadow and rounded corners. The
+	// window procedure gives the whole area to the page.
 	corner := int32(dwmwcpRound)
 	procSetWindowAttribute.Call(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
 	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpFrameChanged)
 
-	// Hidden, so the cloak has done its job.
-	sw.reveal.close()
-	setWebViewVisible(sw.chromium, false)
-
-	// Bound functions run inside WebView2's message event; act after it.
-	if err := sw.view.Bind("__shellTray", func(message any) {
-		dispatch(func() { a.trayMessage(message) })
-	}); err != nil {
+	sw.setWebViewVisible(false)
+	if err := sw.navigate(coreNavigate, a.opts.trayURL); err != nil {
 		sw.close()
-		return fmt.Errorf("shell: bind Windows tray page: %w", err)
+		return err
 	}
-
-	sw.view.Init(trayScript)
-
-	a.popover = p
-	sw.view.Navigate(a.opts.trayURL)
-
+	a.popover = &popover{window: sw}
 	return nil
 }
 
@@ -640,9 +610,9 @@ func (a *winApp) showPopover() {
 	p.anchor = icon
 
 	a.placePopover(swpShowWindow)
-	setWebViewVisible(p.window.chromium, true)
+	p.window.setWebViewVisible(true)
 	procSetForegroundWindow.Call(p.window.hwnd)
-	p.window.chromium.Focus()
+	p.window.focusWebView()
 
 	p.visible = true
 	p.shownAt = time.Now()
@@ -657,23 +627,8 @@ func (a *winApp) hidePopover() {
 	p.visible = false
 	p.hiddenAt = time.Now()
 
-	setWebViewVisible(p.window.chromium, false)
+	p.window.setWebViewVisible(false)
 	procShowWindow.Call(p.window.hwnd, swHide)
-}
-
-// trayMessage handles what the popover's page posts: its content height, or
-// "close" for an Escape it did not handle.
-func (a *winApp) trayMessage(message any) {
-	switch m := message.(type) {
-	case float64:
-		if m > 0 && m < 1<<20 {
-			a.setPopoverHeight(int(math.Ceil(m)))
-		}
-	case string:
-		if m == "close" {
-			a.hidePopover()
-		}
-	}
 }
 
 // setPopoverHeight follows the page's height. The edge next to the icon stays
