@@ -6,6 +6,7 @@ package livetest
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Cocoa
 #import "../shell_app_darwin.h"
+#import <objc/runtime.h>
 
 // Drive AppKit inside this test process. No system-wide events are posted.
 static void postNotifications(void) {
@@ -129,8 +130,56 @@ static int trayAction(bool click) {
     });
     return count;
 }
+
+// A real session would follow the user's pointer and drop the file under it.
+static void interceptDrags(void) {
+    SEL begin = @selector(beginDraggingSessionWithItems:event:source:);
+    method_setImplementation(class_getInstanceMethod(NSView.class, begin), imp_implementationWithBlock(^id(id view, id items, id event, id source) {
+        return nil;
+    }));
+}
+
+static void dragMouse(uintptr_t handle, bool down, int x) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        NSEventType type = down ? NSEventTypeLeftMouseDown : NSEventTypeLeftMouseDragged;
+        NSEvent *event = [NSEvent mouseEventWithType:type location:NSMakePoint(x, 50) modifierFlags:0
+                                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                             context:nil eventNumber:1 clickCount:1 pressure:1];
+        if (down) {
+            [[NSPasteboard pasteboardWithName:NSPasteboardNameDrag] clearContents];
+            [window.contentView mouseDown:event];
+        } else {
+            [window.contentView mouseDragged:event];
+        }
+    });
+}
+
+static char *dragged(bool file) {
+    __block char *value;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSPasteboard *pasteboard = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+        NSString *text = [pasteboard stringForType:file ? NSPasteboardTypeFileURL : NSPasteboardTypeString];
+        value = strdup(text.UTF8String ?: "");
+    });
+    return value;
+}
 */
 import "C"
+
+import "unsafe"
+
+func interceptDrags() { C.interceptDrags() }
+
+func dragMouse(handle uintptr, down bool, x int) {
+	C.dragMouse(C.uintptr_t(handle), C.bool(down), C.int(x))
+}
+
+func dragged(file bool) string {
+	value := C.dragged(C.bool(file))
+	defer C.free(unsafe.Pointer(value))
+	return C.GoString(value)
+}
 
 func postNotifications() { C.postNotifications() }
 

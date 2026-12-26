@@ -99,6 +99,16 @@ func TestMain(m *testing.M) {
 			if r.URL.Path == "/settings" {
 				settings <- r.URL.RequestURI()
 			}
+			if r.URL.Path == "/drag" {
+				fmt.Fprint(w, `<!doctype html><div draggable="true" style="position:fixed;inset:0;user-select:none">drag</div><script>
+					const file = new URLSearchParams(location.search).get("file");
+					addEventListener("dragstart", ({ dataTransfer }) => {
+						dataTransfer.setData("text/plain", "row");
+						if (file) dataTransfer.setData("application/x-shell-file", file);
+					}, true);
+				</script>`)
+				return
+			}
 			fmt.Fprint(w, `<!doctype html><title>live</title><script>console.info("loaded", location.pathname)</script>`)
 		}),
 	})
@@ -161,6 +171,39 @@ func TestWindow(t *testing.T) {
 	receive(t, closed)
 	if w.Visible() || !errors.Is(w.Show(), shell.ErrWindowClosed) {
 		t.Fatal("closed handle still works")
+	}
+}
+
+func TestDragOutFile(t *testing.T) {
+	interceptDrags()
+	for _, test := range []struct{ file, want string }{
+		{"/tmp/ü report.pdf", "file:///tmp/u%CC%88%20report.pdf"},
+		{"relative.pdf", ""},
+		{"", ""},
+	} {
+		loaded := make(chan shell.PageEvent, 1)
+		w := create(t, shell.WindowOptions{
+			Path: "/drag", Params: map[string]string{"file": test.file}, Width: 300, Height: 200,
+			NoSavedPlacement: true, NoActivate: true, OnPageEvent: func(e shell.PageEvent) { loaded <- e },
+		})
+		if e := receive(t, loaded); e.Kind != shell.PageLoaded {
+			t.Fatal(e)
+		}
+		dragMouse(w.Handle(), true, 50)
+		x := 50
+		waitFor(t, "the drag to begin", func() bool {
+			x++
+			dragMouse(w.Handle(), false, x)
+			return dragged(false) == "row"
+		})
+		if test.want != "" {
+			waitFor(t, "the dragged file", func() bool { return dragged(true) != "" })
+		} else {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if got := dragged(true); got != test.want {
+			t.Errorf("dragging %q put %q on the pasteboard, want %q", test.file, got, test.want)
+		}
 	}
 }
 

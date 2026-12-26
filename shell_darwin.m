@@ -37,6 +37,63 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
 
 @end
 
+// A page has no way to drag out a real file in WebKit. This view adds the one
+// that the page named in dragstart to the drag that WebKit begins.
+@interface ShellWebView : WKWebView
+@property(copy) NSString *draggedFile;
+@end
+
+@implementation ShellWebView
+
+- (void)addDraggedFileTo:(NSPasteboard *)pasteboard {
+    NSString *path = self.draggedFile;
+    self.draggedFile = nil;
+    if (!path.isAbsolutePath) return;
+    [pasteboard addTypes:@[NSPasteboardTypeFileURL] owner:nil];
+    [pasteboard setString:[NSURL fileURLWithPath:path].absoluteString forType:NSPasteboardTypeFileURL];
+}
+
+// WebKit fills the pasteboard again once the session has begun.
+- (void)addDraggedFileToSession {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self addDraggedFileTo:[NSPasteboard pasteboardWithName:NSPasteboardNameDrag]];
+    });
+}
+
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                               event:(NSEvent *)event
+                                              source:(id<NSDraggingSource>)source {
+    [self addDraggedFileToSession];
+    return [super beginDraggingSessionWithItems:items event:event source:source];
+}
+
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                             gesture:(NSGestureRecognizer *)gesture
+                                              source:(id<NSDraggingSource>)source API_AVAILABLE(macos(27.0)) {
+    [self addDraggedFileToSession];
+    return [super beginDraggingSessionWithItems:items gesture:gesture source:source];
+}
+#endif
+
+// WebKit of macOS 26 still begins its drags here, with the pasteboard filled.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (void)dragImage:(NSImage *)image
+               at:(NSPoint)point
+           offset:(NSSize)offset
+            event:(NSEvent *)event
+       pasteboard:(NSPasteboard *)pasteboard
+           source:(id)source
+        slideBack:(BOOL)slideBack {
+    [self addDraggedFileTo:pasteboard];
+    [super dragImage:image at:point offset:offset event:event pasteboard:pasteboard source:source slideBack:slideBack];
+}
+#pragma clang diagnostic pop
+
+@end
+
 @implementation ShellWindow
 
 - (void)userContentController:(WKUserContentController *)userContentController
@@ -48,6 +105,14 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
     }
     if ([message.name isEqualToString:@"shellTitleBar"]) {
         [self publishTitleBarMetrics];
+        return;
+    }
+
+    if ([message.name isEqualToString:@"shellDrag"]) {
+        // Embedded frames can reach the handler too, but may not name files.
+        if (message.frameInfo.mainFrame && [message.body isKindOfClass:[NSString class]]) {
+            ((ShellWebView *)self.webView).draggedFile = message.body;
+        }
         return;
     }
 
@@ -623,7 +688,7 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
         [configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
     }
 
-    WKWebView *webView = [[WKWebView alloc] initWithFrame:frame configuration:configuration];
+    WKWebView *webView = [[ShellWebView alloc] initWithFrame:frame configuration:configuration];
 
     // Match the initial page and overscroll area to the host, including
     // the clear background of a floating window or tray panel.
@@ -653,6 +718,16 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
             forMainFrameOnly:YES]];
     }
+    // Report every drag, so that the file of a canceled one is forgotten.
+    NSString *dragScript = @"window.addEventListener('dragstart',(event)=>{"
+        "const path=event.defaultPrevented?'':event.dataTransfer?.getData('application/x-shell-file');"
+        "window.webkit.messageHandlers.shellDrag.postMessage(path||'');"
+    "});";
+    [userContent addScriptMessageHandler:controller name:@"shellDrag"];
+    [userContent addUserScript:[[WKUserScript alloc]
+        initWithSource:dragScript
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES]];
     [userContent addScriptMessageHandler:controller name:@"shellCommandState"];
     [userContent addUserScript:[[WKUserScript alloc]
         initWithSource:commandStateScript

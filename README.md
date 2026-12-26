@@ -452,6 +452,28 @@ but not its toolbar, sets `ZoomCommands`: the items then dispatch
 On Windows the web view then leaves Ctrl with +, − or 0 and with the mouse
 wheel to the page.
 
+### Dragging files
+
+Files dropped on the page arrive as `dataTransfer.files`. To let the user drag
+a file out, to Finder or another app, name it in `dragstart`:
+
+```js
+row.addEventListener("dragstart", ({ dataTransfer }) => {
+  dataTransfer.effectAllowed = "copy";
+  dataTransfer.setData("application/x-shell-file", "/Users/me/report.pdf");
+  dataTransfer.setData("DownloadURL", `application/octet-stream:report.pdf:${url}`);
+});
+```
+
+On macOS the shell adds the file or folder at that absolute path to the drag.
+Only the top-level page can name one. WebKit then treats the drag as a file
+drag, also over the page itself: `types` is just `["Files"]` and `getData`
+returns nothing, so keep in a variable what the page needs of its own drags.
+It can also send `dragend` just before the `drop`, so do not clear that
+variable, or remove the drop target, right away.
+WebView2 ignores the path and handles `DownloadURL`, an absolute address of a
+single file, as Chromium does.
+
 ### Local HTTP and WebSockets
 
 With `Handler`, the shell listens on `127.0.0.1` on an OS-assigned TCP port.
