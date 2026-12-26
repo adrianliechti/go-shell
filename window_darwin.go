@@ -44,7 +44,8 @@ func openWindow(hooks *windowHooks, show bool) error {
 	in := s.WorkAreaInsets
 	options := C.ShellWindowOptions{
 		hooks: C.uintptr_t(cgo.NewHandle(hooks)), url: str.add(address), title: str.add(s.Title),
-		width: C.int(s.Width), height: C.int(s.Height),
+		background: C.uint32_t(s.background),
+		width:      C.int(s.Width), height: C.int(s.Height),
 		minWidth: C.int(s.MinWidth), minHeight: C.int(s.MinHeight),
 		maxWidth: C.int(s.MaxWidth), maxHeight: C.int(s.MaxHeight),
 		sized: C.bool(s.sized), ownTitle: C.bool(hooks.Title != ""),

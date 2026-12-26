@@ -4,6 +4,24 @@ package shell
 
 import "testing"
 
+func TestOverlayUsesWindowBackground(t *testing.T) {
+	for _, tc := range []struct {
+		dark              bool
+		color             uint32
+		background, glyph uintptr
+	}{
+		{false, 0, colorLightBackground, colorLightForeground},
+		{true, 0, colorDarkBackground, colorDarkForeground},
+		{false, 0xff123456, 0x563412, colorDarkForeground},
+		{true, 0xffeeeeee, 0xeeeeee, colorLightForeground},
+	} {
+		o := overlay{dark: tc.dark, background: tc.color}
+		if bg, fg, _, _ := o.colors(); bg != tc.background || fg != tc.glyph {
+			t.Errorf("overlay for %#x, dark %t: background %#x, glyph %#x", tc.color, tc.dark, bg, fg)
+		}
+	}
+}
+
 func TestOverlayButtonRects(t *testing.T) {
 	o := &overlay{
 		buttons: []button{buttonMinimize, buttonMaximize, buttonClose},

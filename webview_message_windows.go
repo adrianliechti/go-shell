@@ -15,11 +15,11 @@ var iidWebMessageReceived = comGUID{0x57213f19, 0x00e6, 0x49fa, [8]byte{0x8e, 0x
 
 // Document scripts also run in child frames. Only the top-level app page
 // should receive the shell environment and drive the native window.
-func windowScript(overlay, popover bool) string {
+func (sw *shellWindow) windowScript(overlay bool) string {
 	script := shellEnvironmentScript("windows", overlay)
-	if popover {
+	if sw.popover {
 		script += trayScript
-	} else {
+	} else if sw.cloaked {
 		script += revealScript
 	}
 	if overlay {

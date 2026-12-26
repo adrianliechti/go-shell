@@ -29,13 +29,14 @@ func titleBarPushScript(insets titleBarInsets) string {
 
 // A fresh document requests the current insets via windowDragScript.
 // Subsequent changes are pushed directly by the frame on the UI thread.
-func (sw *shellWindow) installOverlay() error {
+func (sw *shellWindow) installOverlay(background uint32) error {
 	f, err := newFrame(sw.hwnd, sw.app.opts, darkMode(), func(next titleBarInsets) {
 		sw.eval(titleBarPushScript(next))
 	})
 	if err != nil {
 		return err
 	}
+	f.controls.background = background
 	sw.cleanup = append(sw.cleanup, f.destroy)
 	return nil
 }

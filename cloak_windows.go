@@ -10,9 +10,13 @@ const (
 
 // DWM keeps the host off screen while the web view lays out and paints.
 // Apply the cloak before ShowWindow and before restoring saved placement.
-// The timer reveals the window even if navigation fails or the page hangs.
 func (sw *shellWindow) cloak() {
 	sw.cloaked = setCloaked(sw.hwnd, true)
+}
+
+// Count from navigation so a cold browser start doesn't use up the
+// time allowed for the page. Reveal even if navigation fails or hangs.
+func (sw *shellWindow) startRevealTimer() {
 	if sw.cloaked {
 		if id, _, _ := procSetTimer.Call(sw.hwnd, revealTimerID, revealTimeout, 0); id == 0 {
 			sw.reveal()
@@ -34,16 +38,22 @@ func setCloaked(hwnd uintptr, cloaked bool) bool {
 	return int32(hr) >= 0
 }
 
-// Signal after the first rendering opportunity, with a fallback in case
-// animation frames are throttled for a cloaked host.
+// requestAnimationFrame runs before painting. The paint timing entry
+// arrives once Chromium has actually presented a frame. An empty page
+// may never produce one, so also bound the wait after DOMContentLoaded.
 const revealScript = `(() => {
  if (location.href === 'about:blank') return;
- document.addEventListener('DOMContentLoaded', () => {
-  const reveal = () => window.chrome.webview.postMessage({shell: 'reveal'});
-  const fallback = setTimeout(reveal, 100);
-  requestAnimationFrame(() => {
-   clearTimeout(fallback);
-   setTimeout(reveal, 0);
-  });
- }, {once: true});
+ let observer, timer;
+ const fallback = () => { timer = setTimeout(reveal, 400); };
+ const reveal = () => {
+  observer?.disconnect();
+  document.removeEventListener('DOMContentLoaded', fallback);
+  clearTimeout(timer);
+  window.chrome.webview.postMessage({shell: 'reveal'});
+ };
+ document.addEventListener('DOMContentLoaded', fallback, {once: true});
+ if (window.PerformanceObserver?.supportedEntryTypes.includes('paint')) {
+  observer = new PerformanceObserver(reveal);
+  observer.observe({type: 'paint', buffered: true});
+ }
 })();`

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -24,6 +25,7 @@ var (
 	procLoadIcon          = user32.NewProc("LoadIconW")
 	procLoadCursor        = user32.NewProc("LoadCursorW")
 	procGetSystemMetrics  = user32.NewProc("GetSystemMetrics")
+	procGetSysColor       = user32.NewProc("GetSysColor")
 
 	// Each host window dispatches messages to its own state.
 	shellWindowsMu sync.Mutex
@@ -55,6 +57,8 @@ type shellWindow struct {
 	controller, core   *comObject
 	minTrack, maxTrack point
 	cloaked            bool
+	background         uintptr // COLORREF
+	closeRequested     bool    // closed by the user while WebView2 was starting
 
 	// cleanup undoes the setup, in reverse, when the window is destroyed.
 	cleanup []func()
@@ -114,7 +118,7 @@ var registerShellWindow = sync.OnceValue(func() error {
 
 // Create the host hidden. Set its final styles before embedding WebView2 so
 // a hidden or non-activating window never needs to take the foreground.
-func (a *winApp) newWebView(spec windowSpec, popover bool) (*shellWindow, error) {
+func (a *winApp) newHost(spec windowSpec, popover bool) (*shellWindow, error) {
 	// Go dimensions are logical pixels. Win32 needs signed screen pixels.
 	largest := max(spec.Width, spec.Height, spec.MinWidth, spec.MinHeight, spec.MaxWidth, spec.MaxHeight)
 	if largest > math.MaxInt32 || scaleForDPI(largest) > math.MaxInt32 {
@@ -142,6 +146,7 @@ func (a *winApp) newWebView(spec windowSpec, popover bool) (*shellWindow, error)
 		app: a, hwnd: hwnd, popover: popover, auxiliary: spec.Auxiliary,
 		floating: spec.floating(), noActivate: spec.NoActivate,
 		transparent: spec.Transparent, skipTaskbar: spec.SkipTaskbar,
+		background:     windowBackground(spec.background),
 		keepInWorkArea: spec.KeepInWorkArea, workAreaInsets: spec.WorkAreaInsets,
 		minTrack: point{int32(scaleForDPI(spec.MinWidth)), int32(scaleForDPI(spec.MinHeight))},
 		maxTrack: point{int32(scaleForDPI(spec.MaxWidth)), int32(scaleForDPI(spec.MaxHeight))},
@@ -152,32 +157,61 @@ func (a *winApp) newWebView(spec windowSpec, popover bool) (*shellWindow, error)
 	shellWindowsMu.Lock()
 	shellWindows[hwnd] = sw
 	shellWindowsMu.Unlock()
+	return sw, nil
+}
 
+func windowBackground(argb uint32) uintptr {
+	if argb != 0 {
+		// 0xAARRGGBB to Win32 COLORREF (0x00BBGGRR).
+		return uintptr(bits.ReverseBytes32(argb) >> 8)
+	}
+	// Unstyled HTML can have black text even with a dark title bar. Use
+	// the system's document background, just like an ordinary edit control.
+	const colorWindow = 5
+	color, _, _ := procGetSysColor.Call(colorWindow)
+	return color
+}
+
+func (sw *shellWindow) webViewBackground() uintptr {
+	if sw.transparent {
+		return 0
+	}
+	// COREWEBVIEW2_COLOR is passed by value as four bytes A, R, G, B.
+	return sw.background<<8 | 255
+}
+
+func (sw *shellWindow) embed(spec windowSpec) error {
+	a := sw.app
 	first := a.created == 0
 	a.created++
-	controller, err := createWebViewController(hwnd, a.profilePath(spec.External))
+	env, err := a.webViewEnvironment(spec.External)
 	if err != nil {
-		sw.close()
 		if first && errors.Is(err, errNoWebView2) {
 			fatalDialog(a.opts.Title, "Failed to create a WebView2 window.\n\nThe WebView2 Runtime may not be installed. Get it from:\nhttps://developer.microsoft.com/microsoft-edge/webview2/")
 		}
-		return nil, fmt.Errorf("shell: %w", err)
+		return fmt.Errorf("shell: %w", err)
+	}
+	if sw.closed || sw.closeRequested {
+		return ErrWindowClosed
+	}
+	controller, err := createWebViewController(env, sw.hwnd, sw.webViewBackground())
+	if err != nil {
+		return fmt.Errorf("shell: %w", err)
 	}
 	sw.controller = controller
 	// A nested message loop runs during each asynchronous setup step.
-	if sw.closed {
+	if sw.closed || sw.closeRequested {
 		sw.closeWebView()
-		return nil, ErrWindowClosed
+		return ErrWindowClosed
 	}
 	if err := sw.configureWebView(spec); err != nil {
-		sw.close()
-		return nil, fmt.Errorf("shell: configure Windows web view: %w", err)
+		return fmt.Errorf("shell: configure Windows web view: %w", err)
 	}
-	if sw.closed {
-		return nil, ErrWindowClosed
+	if sw.closed || sw.closeRequested {
+		return ErrWindowClosed
 	}
 	sw.resizeWebView()
-	return sw, nil
+	return nil
 }
 
 // openWindow opens an app window at address with the Go side's hooks for it:
@@ -201,16 +235,33 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	front := a.referenceWindow()
 	foreground, _, _ := procGetForegroundWindow.Call()
 
-	sw, err := a.newWebView(spec, false)
+	sw, err := a.newHost(spec, false)
 	if err != nil {
 		return nil, err
 	}
 
 	hwnd := sw.hwnd
-	if !spec.Hidden {
+	// When the app supplied its page color we can show the native window
+	// immediately, even on a cold start of the browser process.
+	early := a.created == 0 && hooks.window == nil && spec.background != 0 && !spec.Hidden
+	if !spec.Hidden && !early {
 		sw.cloak()
 	}
 	applyDarkTitleBar(hwnd)
+
+	// SetWindowPlacement can show the host. Finish its frame first.
+	if spec.overlay {
+		if err := sw.installOverlay(spec.background); err != nil {
+			sw.close()
+			return nil, fmt.Errorf("shell: configure Windows title bar: %w", err)
+		}
+	}
+	if spec.Transparent {
+		if err := makeTransparent(hwnd); err != nil {
+			sw.close()
+			return nil, fmt.Errorf("shell: make the window transparent: %w", err)
+		}
+	}
 
 	switch placementFor(front != nil, spec.NoSavedPlacement, spec.floating()) {
 	case placeRestore:
@@ -222,31 +273,22 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		cascadeFrom(hwnd, front.hwnd, spec.sized)
 	}
 
-	if spec.overlay {
-		if err := sw.installOverlay(); err != nil {
-			sw.close()
-			return nil, fmt.Errorf("shell: configure Windows title bar: %w", err)
-		}
-	}
-	if spec.Transparent {
-		if err := makeTransparent(sw.controller, hwnd); err != nil {
-			sw.close()
-			return nil, fmt.Errorf("shell: make the window transparent: %w", err)
-		}
-	}
-
-	if spec.Hidden {
-		sw.setWebViewVisible(false)
-	} else {
+	if early {
 		sw.present(!spec.NoActivate)
 	}
-	if spec.NoActivate || spec.Hidden {
-		current, _, _ := procGetForegroundWindow.Call()
-		if shouldRestoreForeground(foreground, hwnd, current, ownsWindow(current)) {
-			procSetForegroundWindow.Call(foreground)
-		}
+	if err := sw.embed(spec); err != nil {
+		sw.close()
+		return nil, err
+	}
+	if spec.overlay {
+		// Keep the caption buttons above the newly created browser child.
+		lookupFrame(hwnd).sync()
+	}
+	if spec.Hidden || isIconic(hwnd) {
+		sw.setWebViewVisible(false)
 	}
 
+	sw.startRevealTimer()
 	if sw.external != nil {
 		err = sw.showStatus(pageStatus{heading: cmp.Or(spec.Loading, "Loading")})
 	} else {
@@ -255,6 +297,21 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	if err != nil {
 		sw.close()
 		return nil, err
+	}
+
+	if !early && !spec.Hidden {
+		sw.present(!spec.NoActivate)
+	}
+	// Restoring placement or presenting early can activate the host
+	// before WM_ACTIVATE has a controller to focus.
+	if current, _, _ := procGetForegroundWindow.Call(); current == hwnd && !spec.Hidden {
+		sw.focusWebView()
+	}
+	if spec.NoActivate || spec.Hidden {
+		current, _, _ := procGetForegroundWindow.Call()
+		if shouldRestoreForeground(foreground, hwnd, current, ownsWindow(current)) {
+			procSetForegroundWindow.Call(foreground)
+		}
 	}
 
 	if hooks.Renderer != nil {
@@ -403,8 +460,16 @@ func shellWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 			return 0
 		}
 
+		// Closing a controller mid-creation can suppress the completion
+		// callback. Hide immediately and let embed finish the teardown.
+		if sw.hooks == nil {
+			sw.closeRequested = true
+			procShowWindow.Call(hwnd, swHide)
+			return 0
+		}
+
 		// A window that hides on close stays alive, except while the app quits.
-		if sw.hooks != nil && sw.hooks.HideOnClose && !sw.app.stopping && !quitRequested.Load() {
+		if sw.hooks.HideOnClose && !sw.app.stopping && !quitRequested.Load() {
 			procShowWindow.Call(hwnd, swHide)
 			return 0
 		}
@@ -439,10 +504,10 @@ func shellWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 
 	case wmEraseBkgnd:
-		// The class brush would paint over the transparent pixels.
-		if sw.transparent {
-			return 1
+		if !sw.transparent {
+			fill(wp, clientRect(hwnd), sw.background)
 		}
+		return 1
 
 	case wmGetMinMaxInfo:
 		sw.applySizeLimits((*minMaxInfo)(unsafe.Pointer(lp)))

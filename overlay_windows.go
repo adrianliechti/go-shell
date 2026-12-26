@@ -54,7 +54,8 @@ type overlay struct {
 	height int32
 	dpi    int32
 
-	dark bool
+	dark       bool
+	background uint32 // explicit window color, or zero for the system caption
 
 	hovered button
 	pressed button
@@ -179,8 +180,7 @@ func (o *overlay) layout(height int32) {
 		x = client.Right - width
 	}
 
-	// HWND_TOP: the WebView2 widget was created first, so it would otherwise sit
-	// above this window in the sibling Z-order and cover it.
+	// Keep the controls above the WebView2 widget in the sibling Z-order.
 	procSetWindowPos.Call(o.hwnd, hwndTop, uintptr(x), 0, uintptr(width), uintptr(height), swpNoActivate)
 	procShowWindow.Call(o.hwnd, swShow)
 	procInvalidateRect.Call(o.hwnd, 0, 1)

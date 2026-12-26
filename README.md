@@ -66,6 +66,24 @@ runs on the main thread). Use either `Handler` or an existing `URL`. By default,
 `Run` returns when the last window closes. A tray keeps the app running
 until it quits.
 
+The window and web view use the native background while the page loads. If the
+page has a known background, set `BackgroundColor` to the same `#RRGGBB`
+value. Windows can then show the native window while WebView2 starts.
+Without a color, Windows waits for the first page paint with a timeout.
+The example matches its CSS `light-dark()` colors at launch.
+
+```go
+background := "#f5f5f7"
+if shell.DarkMode() {
+    background = "#1c1c1e"
+}
+err := shell.Run(shell.Options{Title: "Example", Handler: mux, BackgroundColor: background})
+```
+
+`WindowOptions.BackgroundColor` overrides the app color for an additional
+window. Transparent windows stay clear. External windows use their own
+background. A page can still paint any background with CSS.
+
 `OnShutdown`, when set, runs exactly once after the user closes the last window
 or quits the app and before `Run` returns. On macOS, the native event loop remains
 responsive while the callback runs, so bounded backend cleanup does not make
@@ -434,12 +452,25 @@ but not its toolbar, sets `ZoomCommands`: the items then dispatch
 On Windows the web view then leaves Ctrl with +, − or 0 and with the mouse
 wheel to the page.
 
-With `Handler`, the loopback listener is guarded by a per-run random token:
-the window's first navigation exchanges it for an HttpOnly, SameSite=Strict
-session cookie, and requests without it are rejected with 401. Other local
-processes and web pages in browsers (CSRF, DNS rebinding) cannot reach the
-handler — but this also means the app's URL is not usable in an outside
-browser. With `URL`, protecting the server is the caller's responsibility.
+### Local HTTP and WebSockets
+
+With `Handler`, the shell listens on `127.0.0.1` on an OS-assigned TCP port.
+Use ordinary same-origin `fetch`, multipart uploads and WebSockets. The
+browser sends the session cookie automatically, including on a WebSocket
+upgrade. Native window controls use WebKit or WebView2 messages.
+
+Other local processes can connect to the port. Each launch generates a
+random 256-bit token. A window's first navigation exchanges it for an
+`HttpOnly`, `SameSite=Strict` session cookie and redirects to a clean URL.
+Requests without valid credentials get `401`. An unexpected `Host` or
+browser `Origin` gets `403`. When `Origin` is absent, the shell also
+rejects requests marked as coming from another site or another port by
+`Sec-Fetch-Site`.
+
+Treat the app's page and its scripts as trusted. Cookies are shared across
+ports on the same host, so avoid loading resources from untrusted services
+on other `127.0.0.1` ports. Anyone with the session cookie can act as the
+app. With `URL`, the supplied server handles its own access control.
 
 ### Menu bar and tray
 

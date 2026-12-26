@@ -2,6 +2,37 @@ package shell
 
 import "testing"
 
+func TestWindowsBackground(t *testing.T) {
+	sw := shellWindow{background: windowBackground(0xff123456)}
+	if sw.background != 0x563412 || sw.webViewBackground() != 0x563412ff {
+		t.Fatalf("COLORREF = %#x, COREWEBVIEW2_COLOR = %#x", sw.background, sw.webViewBackground())
+	}
+	sw.transparent = true
+	if sw.webViewBackground() != 0 {
+		t.Fatal("transparent window has an opaque WebView2")
+	}
+	if got, _, _ := procGetSysColor.Call(5); windowBackground(0) != got {
+		t.Fatal("default window background does not match COLOR_WINDOW")
+	}
+}
+
+func TestCloseWhileEmbedding(t *testing.T) {
+	a := startWebViewTestApp(t)
+	sw, err := a.newHost(windowSpec{WindowOptions: WindowOptions{Title: "test", Width: 320, Height: 240}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sw.close()
+	shellWindowProc(sw.hwnd, wmClose, 0, 0)
+	if !sw.closeRequested || sw.closed {
+		t.Fatal("closing during startup must defer destruction until the completion callback")
+	}
+	sw.close()
+	if !sw.closed || lookupShellWindow(sw.hwnd) != nil {
+		t.Fatal("native window outlived teardown")
+	}
+}
+
 func TestShowTargetSkipsAuxiliaryWindows(t *testing.T) {
 	aux := &shellWindow{auxiliary: true}
 	app := winApp{active: aux, windows: []*shellWindow{aux}}

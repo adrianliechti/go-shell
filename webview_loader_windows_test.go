@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -52,6 +53,71 @@ var testControllerVtbl = [128]uintptr{
 
 func completeWebView(h *goObject, hr uintptr, result *comObject) uintptr {
 	return (*comObject)(unsafe.Pointer(h)).call(3, hr, uintptr(unsafe.Pointer(result)))
+}
+
+// The methods exercised here have distinct slots, so one object can stand
+// in for the environment, options and controller and count all references.
+type testBackground struct {
+	comObject
+	legacy, unavailable     bool
+	refs, closes            int
+	early, late, atCreation uintptr
+}
+
+var testBackgroundVtbl = [128]uintptr{
+	0: windows.NewCallback(func(b *testBackground, iid *comGUID, out **comObject) uintptr {
+		switch *iid {
+		case iidEnvironment10:
+		case iidControllerOptions3:
+			if b.legacy {
+				return eNoInterface
+			}
+		case iidController2:
+			if b.unavailable {
+				return eNoInterface
+			}
+		default:
+			return eNoInterface
+		}
+		*out = addRef(&b.comObject)
+		return sOK
+	}),
+	1: windows.NewCallback(func(b *testBackground) uintptr { b.refs++; return uintptr(b.refs) }),
+	2: windows.NewCallback(func(b *testBackground) uintptr { b.refs--; return uintptr(b.refs) }),
+	3: windows.NewCallback(func(b *testBackground, hwnd uintptr, h *goObject) uintptr {
+		return completeWebView(h, sOK, &b.comObject)
+	}),
+	10: windows.NewCallback(func(b *testBackground, color uintptr) uintptr { b.early = color; return sOK }),
+	20: windows.NewCallback(func(b *testBackground, out **comObject) uintptr {
+		*out = addRef(&b.comObject)
+		return sOK
+	}),
+	21: windows.NewCallback(func(b *testBackground, hwnd uintptr, opts *testBackground, h *goObject) uintptr {
+		b.atCreation = opts.early
+		return completeWebView(h, sOK, &b.comObject)
+	}),
+	24: windows.NewCallback(func(b *testBackground) uintptr { b.closes++; return sOK }),
+	27: windows.NewCallback(func(b *testBackground, color uintptr) uintptr { b.late = color; return sOK }),
+}
+
+func TestControllerBackground(t *testing.T) {
+	const color = 0x563412ff
+	for _, legacy := range []bool{false, true} {
+		b := &testBackground{comObject: comObject{vtbl: &testBackgroundVtbl}, legacy: legacy}
+		c, err := createWebViewController(&b.comObject, 1, color)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release(c)
+		if b.refs != 0 || (!legacy && (b.atCreation != color || b.late != 0)) || (legacy && b.late != color) {
+			t.Errorf("unexpected controller setup: %+v", b)
+		}
+	}
+	// Unsupported transparency must fail, never silently turn opaque.
+	b := &testBackground{comObject: comObject{vtbl: &testBackgroundVtbl}, legacy: true, unavailable: true}
+	if c, err := createWebViewController(&b.comObject, 1, 0); err == nil || c != nil || b.closes != 1 || b.refs != 0 {
+		t.Fatalf("unsupported transparent controller = %p, %v; %+v", c, err, b)
+	}
 }
 
 func TestWebViewControllerLifetime(t *testing.T) {
@@ -136,6 +202,34 @@ func TestWebViewCompletionAfterQuit(t *testing.T) {
 	goRelease(late)
 	if !errors.Is(err, errWindowNotRunning) || out != nil || controller.refs != 0 || webViewHandlerCount() != before {
 		t.Fatalf("late completion: result %p, refs %d, err %v", out, controller.refs, err)
+	}
+}
+
+func TestQuitDuringInitialWindowStartup(t *testing.T) {
+	defer quitRequested.Store(quitRequested.Load())
+	a := startWebViewTestApp(t)
+	original := getWebViewRuntime
+	defer func() { getWebViewRuntime = original }()
+	// Quit deterministically while the environment callback is pending.
+	create := windows.NewCallback(func(_, _, _, _, _ uintptr) uintptr {
+		quit()
+		return sOK
+	})
+	getWebViewRuntime = func() (webViewRuntime, error) {
+		return webViewRuntime{create: create}, nil
+	}
+	closed := make(chan struct{})
+	a.opts = Options{
+		Title: "go-shell startup test", Width: 320, Height: 240, URL: "http://127.0.0.1/",
+		OnClose: func() { close(closed) },
+	}
+	if err := a.openInitialWindow(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Quit during startup did not run OnClose")
 	}
 }
 

@@ -126,9 +126,15 @@ func main() {
 		}
 	}
 
+	// Match the page's light-dark() background during startup.
+	background := "#f5f5f7"
+	if shell.DarkMode() {
+		background = "#1c1c1e"
+	}
 	err := shell.Run(shell.Options{
-		Title:   "Shell Example",
-		Handler: mux,
+		Title:           "Shell Example",
+		Handler:         mux,
+		BackgroundColor: background,
 
 		Tray:   tray,
 		Hidden: *hidden,

@@ -152,16 +152,12 @@ type trayIcon struct {
 	added          bool
 }
 
-// startTray creates the popover and adds the icon.
+// startTray adds the icon. Load the popover after the main window.
 func (a *winApp) startTray() error {
 	tray := a.opts.Tray
 
 	if _, err := png.Decode(bytes.NewReader(tray.Icon)); err != nil {
 		return fmt.Errorf("shell: Tray.Icon: %w", err)
-	}
-
-	if err := a.openPopoverUnlessClickHandled(tray); err != nil {
-		return err
 	}
 
 	a.trayMenu = append([]MenuItem(nil), tray.Menu...)
@@ -282,16 +278,6 @@ func (t *trayIcon) event(wp, lp uintptr) {
 	}
 }
 
-// openPopoverUnlessClickHandled creates the popover, which a tray with its own
-// OnClick has no use for.
-func (a *winApp) openPopoverUnlessClickHandled(tray *TrayOptions) error {
-	if tray.OnClick != nil {
-		return nil
-	}
-
-	return a.openPopover()
-}
-
 // trayClick runs the app's click handler, or toggles the popover.
 func (a *winApp) trayClick() {
 	if f := a.opts.Tray.OnClick; f != nil {
@@ -299,6 +285,11 @@ func (a *winApp) trayClick() {
 		return
 	}
 
+	// The icon is already interactive during WebView2's nested message loop.
+	if a.popover == nil {
+		a.popoverPending = !a.popoverPending
+		return
+	}
 	a.togglePopover()
 }
 
@@ -508,8 +499,13 @@ func (a *winApp) openPopover() error {
 		Title: a.opts.Title, Microphone: a.opts.Microphone,
 		Width: a.opts.Tray.Width, Height: a.opts.Tray.Height,
 	}
-	sw, err := a.newWebView(windowSpec{WindowOptions: opts}, true)
+	spec := windowSpec{WindowOptions: opts}
+	sw, err := a.newHost(spec, true)
 	if err != nil {
+		return err
+	}
+	if err := sw.embed(spec); err != nil {
+		sw.close()
 		return err
 	}
 
@@ -526,6 +522,10 @@ func (a *winApp) openPopover() error {
 		return err
 	}
 	a.popover = &popover{window: sw}
+	if a.popoverPending {
+		a.popoverPending = false
+		a.showPopover()
+	}
 	return nil
 }
 
@@ -619,6 +619,7 @@ func (a *winApp) showPopover() {
 }
 
 func (a *winApp) hidePopover() {
+	a.popoverPending = false
 	p := a.popover
 	if p == nil || !p.visible {
 		return

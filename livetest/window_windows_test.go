@@ -32,8 +32,17 @@ const (
 // TestMain runs the shell's event loop here, on the main goroutine, and the
 // tests on another one, as an app would use it.
 func TestMain(m *testing.M) {
-	if os.Getenv("GO_SHELL_LIVE_APP") == "overlay" {
-		if err := overlayApp(); err != nil {
+	if mode := os.Getenv("GO_SHELL_LIVE_APP"); mode != "" {
+		var err error
+		switch mode {
+		case "overlay":
+			err = overlayApp()
+		case "transport":
+			err = transportApp()
+		default:
+			err = errors.New("unexpected live test mode")
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

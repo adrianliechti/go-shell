@@ -59,7 +59,7 @@ func TestProtect(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := protect(secret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := protect("example.com", secret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
 	}))
 
@@ -90,6 +90,9 @@ func TestProtect(t *testing.T) {
 
 	if location := rec.Header().Get("Location"); location != "/" {
 		t.Fatalf("token exchange: got location %q, want /", location)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("bootstrap URL must not be cached or used as a referrer")
 	}
 
 	cookies := rec.Result().Cookies()
@@ -129,6 +132,92 @@ func TestProtect(t *testing.T) {
 	}
 }
 
+func TestProtectOrigin(t *testing.T) {
+	const host = "127.0.0.1:4567"
+	const origin = "http://" + host
+	const other = "http://127.0.0.1:4568"
+	handler := protect(host, "secret", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", origin+"/?shell_token=secret", nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("bootstrap returned %d", rec.Code)
+	}
+	cookie := rec.Result().Cookies()[0]
+	for _, tc := range []struct {
+		name, method, host, site string
+		origins                  []string
+		want                     int
+	}{
+		{"navigation", "GET", host, "none", nil, 204},
+		{"fetch", "GET", host, "same-origin", nil, 204},
+		{"upload", "POST", host, "same-origin", []string{origin}, 204},
+		{"same origin", "GET", host, "", []string{origin}, 204},
+		{"wrong host", "GET", "localhost:4567", "", nil, 403},
+		{"wrong port", "GET", "127.0.0.1:4568", "", nil, 403},
+		{"other loopback port", "POST", host, "same-site", []string{other}, 403},
+		{"foreign origin", "GET", host, "", []string{other}, 403},
+		{"opaque", "POST", host, "", []string{"null"}, 403},
+		{"empty", "POST", host, "", []string{""}, 403},
+		{"multiple origins", "GET", host, "", []string{origin, other}, 403},
+		{"same-site image", "GET", host, "same-site", nil, 403},
+		{"cross-site image", "GET", host, "cross-site", nil, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, origin+"/data", nil)
+			req.Host = tc.host
+			req.AddCookie(cookie)
+			for _, value := range tc.origins {
+				req.Header.Add("Origin", value)
+			}
+			if tc.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("got %d, want %d", rec.Code, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		origin        string
+		authenticated bool
+		want          int
+	}{
+		{origin, true, http.StatusNoContent},
+		{origin, false, http.StatusUnauthorized},
+		{other, true, http.StatusForbidden},
+	} {
+		req := httptest.NewRequest("GET", origin+"/socket", nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Origin", tc.origin)
+		if tc.authenticated {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("WebSocket from %q with cookie %t: got %d, want %d", tc.origin, tc.authenticated, rec.Code, tc.want)
+		}
+	}
+
+	for _, target := range []string{"http://other.test/", origin + "//other.test/", origin + "/"} {
+		req := httptest.NewRequest("GET", target+"?shell_token=secret", nil)
+		if target == origin+"/" {
+			req.Header.Set("Origin", other)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code < 400 || len(rec.Result().Cookies()) != 0 || rec.Header().Get("Location") != "" {
+			t.Errorf("unexpected bootstrap for %q: %d %v", target, rec.Code, rec.Header())
+		}
+	}
+}
+
 func TestShellEnvironmentScriptPublishesHostAndInsets(t *testing.T) {
 	script := shellEnvironmentScript("windows", true)
 
@@ -150,10 +239,15 @@ func TestProtectSharedCookieStore(t *testing.T) {
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
 	})
-	first := httptest.NewServer(protect("first-instance-secret", app))
-	defer first.Close()
-	second := httptest.NewServer(protect("second-instance-secret", app))
-	defer second.Close()
+	start := func(secret string) *httptest.Server {
+		s := httptest.NewUnstartedServer(nil)
+		s.Config.Handler = protect(s.Listener.Addr().String(), secret, app)
+		s.Start()
+		t.Cleanup(s.Close)
+		return s
+	}
+	first := start("first-instance-secret")
+	second := start("second-instance-secret")
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -252,7 +346,7 @@ func TestProtectKeepsTheParamsOfANewWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := protect(secret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	handler := protect("example.com", secret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	first := httptest.NewRecorder()
 	handler.ServeHTTP(first, httptest.NewRequest("GET", "/?shell_token="+secret, nil))
 	cookies := first.Result().Cookies()

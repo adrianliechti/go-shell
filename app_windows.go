@@ -104,8 +104,12 @@ type winApp struct {
 	windows []*shellWindow // open windows in opening order, without the popover
 	active  *shellWindow   // the last activated window
 
-	popover *popover
-	tray    *trayIcon
+	// Reuse the WebView2 environment across windows in the same profile.
+	environment, externalEnvironment *comObject
+
+	popover        *popover
+	tray           *trayIcon
+	popoverPending bool // clicked while the popover's web view was starting
 
 	created  int // web views created, to explain a missing runtime only once
 	creating int // window creations in progress; window requests wait for them
@@ -426,6 +430,8 @@ func (a *winApp) finish() {
 	if a.popover != nil {
 		a.popover.window.close()
 	}
+	release(a.environment)
+	release(a.externalEnvironment)
 
 	if a.opts.OnSystemEvent != nil {
 		procWTSUnRegisterSessionNotification.Call(a.hwnd)

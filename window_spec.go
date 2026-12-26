@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -13,8 +14,21 @@ import (
 // applied. Keep the original options on the hooks for the window callbacks.
 type windowSpec struct {
 	WindowOptions
-	overlay bool
-	sized   bool // an explicit size wins over the window we cascade from
+	overlay    bool
+	sized      bool   // an explicit size wins over the window we cascade from
+	background uint32 // opaque 0xFFRRGGBB, or zero for the platform default
+}
+
+func parseBackground(s string) (uint32, error) {
+	if s == "" {
+		return 0, nil
+	}
+	if len(s) == 7 && s[0] == '#' {
+		if rgb, err := strconv.ParseUint(s[1:], 16, 24); err == nil {
+			return 0xff000000 | uint32(rgb), nil
+		}
+	}
+	return 0, errors.New("shell: BackgroundColor must be #RRGGBB")
 }
 
 // floating reports whether the window is one the app places itself.
@@ -64,6 +78,16 @@ func resolveSpec(app Options, opts WindowOptions) (windowSpec, error) {
 	}
 
 	s.Title = cmp.Or(s.Title, app.Title)
+	if !s.External {
+		s.BackgroundColor = cmp.Or(s.BackgroundColor, app.BackgroundColor)
+	}
+	background, err := parseBackground(s.BackgroundColor)
+	if err != nil {
+		return windowSpec{}, err
+	}
+	if !s.Transparent {
+		s.background = background
+	}
 	s.sized = s.Width > 0 || s.Height > 0
 	s.Width = cmp.Or(s.Width, app.Width)
 	s.Height = cmp.Or(s.Height, app.Height)

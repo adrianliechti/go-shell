@@ -50,6 +50,30 @@ func screenPixel(x, y int) uint32 {
 	return uint32(c)
 }
 
+func TestWebViewBackground(t *testing.T) {
+	// /float is transparent except for a red square. Detect that square
+	// first so an inaccessible desktop can't look like a color mismatch.
+	w := create(t, shell.WindowOptions{
+		Path: "/float", BackgroundColor: "#123456",
+		Frameless: true, AlwaysOnTop: true, NoActivate: true,
+		Width: 320, Height: 180,
+	})
+	r := shell.Rect{X: 250, Y: 200, Width: 320, Height: 180}
+	if err := w.SetBounds(r); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(requestTimeout)
+	for screenPixel(r.X+20, r.Y+20) != colorRed {
+		if time.Now().After(deadline) {
+			t.Skip("cannot capture the page on this desktop")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := screenPixel(r.X+160, r.Y+90); got != 0x563412 {
+		t.Fatalf("WebView2 background COLORREF = %#06x, want 0x563412", got)
+	}
+}
+
 func TestFramelessWindowHasNoTitleBarOrBorderAndTheRequestedSize(t *testing.T) {
 	w := create(t, shell.WindowOptions{Frameless: true, Width: 300, Height: 200})
 

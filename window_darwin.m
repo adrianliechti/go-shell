@@ -60,10 +60,17 @@ static NSWindow *NewWindow(const ShellWindowOptions *o) {
     window.releasedWhenClosed = NO;
     window.title = @(o->title);
     window.tabbingMode = NSWindowTabbingModeDisallowed;
-    window.backgroundColor = o->transparent ? NSColor.clearColor : NSColor.windowBackgroundColor;
     if (o->transparent) {
+        window.backgroundColor = NSColor.clearColor;
         window.opaque = NO;
         window.hasShadow = NO;
+    } else if (o->background) {
+        uint32_t rgb = o->background;
+        window.backgroundColor = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                                                    green:((rgb >> 8) & 255) / 255.0
+                                                     blue:(rgb & 255) / 255.0 alpha:1.0];
+    } else {
+        window.backgroundColor = NSColor.windowBackgroundColor;
     }
     if (o->noActivate) window.hidesOnDeactivate = NO;
     if (o->alwaysOnTop) window.level = NSFloatingWindowLevel;
@@ -144,6 +151,9 @@ uintptr_t ShellOpenWindow(const ShellWindowOptions *o) {
 
     window.contentView = webView;
     if (o->hooks) shellAttachRenderer(o->hooks, (__bridge void *)webView);
+    // The first load can synchronously start WebKit's network process.
+    // Order the fully configured window in before that work.
+    if (!o->hidden) [controller present:!o->noActivate];
     if (o->external) {
         [webView loadHTMLString:@(o->loading) baseURL:nil];
     } else if (app.openContext && !NSApp.running) {
@@ -152,7 +162,6 @@ uintptr_t ShellOpenWindow(const ShellWindowOptions *o) {
         [webView loadRequest:[NSURLRequest requestWithURL:url]];
     }
 
-    if (!o->hidden) [controller present:!o->noActivate];
     if (o->overlay) {
         [controller publishTitleBarMetrics];
         __weak ShellWindow *opening = controller;

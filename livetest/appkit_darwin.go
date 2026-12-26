@@ -44,6 +44,20 @@ static bool checkPanel(uintptr_t handle) {
     return ok;
 }
 
+static bool checkBackground(uintptr_t handle) {
+    __block bool ok = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        WKWebView *view = (WKWebView *)window.contentView;
+        NSColor *color = [window.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        ok = [view.underPageBackgroundColor isEqual:window.backgroundColor] &&
+             lround(color.redComponent * 255) == 0x12 &&
+             lround(color.greenComponent * 255) == 0x34 &&
+             lround(color.blueComponent * 255) == 0x56;
+    });
+    return ok;
+}
+
 static bool checkFixedWindow(uintptr_t handle) {
     __block bool ok = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -123,6 +137,8 @@ func postNotifications() { C.postNotifications() }
 func userClose(handle uintptr) { C.userClose(C.uintptr_t(handle)) }
 
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
+
+func checkBackground(handle uintptr) bool { return bool(C.checkBackground(C.uintptr_t(handle))) }
 
 func trayAction(click bool) int { return int(C.trayAction(C.bool(click))) }
 

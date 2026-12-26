@@ -21,10 +21,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 func init() {
@@ -71,6 +74,11 @@ type Options struct {
 	// Minimum window size; unset means the platform default.
 	MinWidth  int
 	MinHeight int
+
+	// BackgroundColor fills the native window and the web view before the
+	// page paints and behind transparent content. Set it to the page's
+	// background in #RRGGBB form or leave it empty for the native default.
+	BackgroundColor string
 
 	// Debug enables the web inspector (macOS) / devtools (Windows).
 	Debug bool
@@ -185,6 +193,9 @@ func Run(opts Options) error {
 	if opts.Title == "" {
 		return errors.New("shell: Title is required")
 	}
+	if _, err := parseBackground(opts.BackgroundColor); err != nil {
+		return err
+	}
 
 	if opts.Width <= 0 {
 		opts.Width = 1280
@@ -271,13 +282,17 @@ func Run(opts Options) error {
 			return err
 		}
 
+		host := ln.Addr().String()
+		server := &http.Server{
+			Handler:           protect(host, secret, opts.Handler),
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       time.Minute,
+		}
+		defer server.Close()
 		serveErr = make(chan error, 1)
+		go func() { serveErr <- server.Serve(ln) }()
 
-		go func() {
-			serveErr <- http.Serve(ln, protect(secret, opts.Handler))
-		}()
-
-		opts.URL = fmt.Sprintf("http://127.0.0.1:%d/?%s=%s", ln.Addr().(*net.TCPAddr).Port, tokenParam, secret)
+		opts.URL = fmt.Sprintf("http://%s/?%s=%s", host, tokenParam, secret)
 
 	case opts.URL == "":
 		return errors.New("shell: URL or Handler is required")
@@ -337,19 +352,52 @@ func token() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// protect only lets requests through that carry the session cookie. A request
-// presenting the token (the window's initial navigation) is redirected to the
-// same URL without it — so it never lingers in the address bar or history —
-// with the cookie set. HttpOnly keeps it from scripts; SameSite=Strict keeps
-// browsers from attaching it to cross-site requests.
-func protect(secret string, next http.Handler) http.Handler {
+// The cookie is the credential. Additionally check the listener's actual
+// authority and the browser's origin, even for bootstrap and WebSocket
+// requests. Two ports on 127.0.0.1 are same-site but have different origins.
+func matchesListener(r *http.Request, host string) bool {
+	if r.Host != host {
+		return false
+	}
+	if origins := r.Header.Values("Origin"); len(origins) != 0 {
+		return len(origins) == 1 && origins[0] == "http://"+host
+	}
+	// Navigations and some GETs omit Origin. Check Fetch Metadata when
+	// available. "none" is the web view's own initial navigation.
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "none", "same-origin":
+		return true
+	}
+	return false
+}
+
+// protect exchanges the token on the initial navigation for a session cookie
+// and redirects the window to a clean URL. Only authenticated requests reach
+// the app's handler.
+func protect(host, secret string, next http.Handler) http.Handler {
 	// Cookie identity does not include the port, so shared WebView profiles
 	// need a per-run name. Hashing keeps the bearer token out of the name.
 	cookieName := fmt.Sprintf("shell_session_%x", sha256.Sum256([]byte(secret)))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !matchesListener(r, host) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+
 		// Additional windows may already have the cookie on their first request.
-		if query := r.URL.Query(); equal(query.Get(tokenParam), secret) {
+		var query url.Values
+		if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, tokenParam+"=") {
+			query = r.URL.Query()
+		}
+		if equal(query.Get(tokenParam), secret) {
+			target := r.URL.EscapedPath()
+			if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+				http.Error(w, "Invalid window path", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
 			http.SetCookie(w, &http.Cookie{
 				Name:  cookieName,
 				Value: secret,
@@ -360,11 +408,10 @@ func protect(secret string, next http.Handler) http.Handler {
 			})
 
 			query.Del(tokenParam)
-
-			target := *r.URL
-			target.RawQuery = query.Encode()
-
-			http.Redirect(w, r, target.String(), http.StatusSeeOther)
+			if len(query) > 0 {
+				target += "?" + query.Encode()
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
 

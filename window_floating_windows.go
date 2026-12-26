@@ -85,21 +85,8 @@ func ownsWindow(hwnd uintptr) bool {
 	return pid == windows.GetCurrentProcessId()
 }
 
-// makeTransparent lets the page's transparent pixels show the desktop: the
-// web view paints no background, and DWM composites the window with alpha.
-func makeTransparent(controller *comObject, hwnd uintptr) error {
-	const controllerPutBackgroundColor = 27
-	iidController2 := comGUID{0xc979903e, 0xd4ca, 0x4228, [8]byte{0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}}
-	var controller2 *comObject
-	if hr := controller.call(0, uintptr(unsafe.Pointer(&iidController2)), uintptr(unsafe.Pointer(&controller2))); int32(hr) < 0 || controller2 == nil {
-		return fmt.Errorf("get WebView2 controller 2: HRESULT %#x", uint32(hr))
-	}
-	defer release(controller2)
-	// COREWEBVIEW2_COLOR is a four-byte ARGB value, passed by value.
-	if hr := controller2.call(controllerPutBackgroundColor, 0); int32(hr) < 0 {
-		return fmt.Errorf("set transparent WebView2 background: HRESULT %#x", uint32(hr))
-	}
-
+// The controller has a clear background. Let DWM composite it with alpha.
+func makeTransparent(hwnd uintptr) error {
 	// An empty blur region turns on per-pixel alpha without blurring anything.
 	region, _, _ := procCreateRectRgn.Call(0, 0, ^uintptr(0), ^uintptr(0))
 	defer procDeleteObject.Call(region)

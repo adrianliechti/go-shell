@@ -50,6 +50,15 @@ func (o *comObject) call(slot int, args ...uintptr) uintptr {
 	return r
 }
 
+// query returns an owned reference, or nil for an unsupported interface.
+func (o *comObject) query(iid *comGUID) *comObject {
+	var out *comObject
+	if hr := o.call(0, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&out))); int32(hr) < 0 {
+		return nil
+	}
+	return out
+}
+
 func release(o *comObject) {
 	if o != nil {
 		o.call(comRelease)

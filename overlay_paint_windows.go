@@ -41,6 +41,15 @@ const (
 )
 
 func (o *overlay) colors() (background, foreground, hover, pressed uintptr) {
+	// The buttons sit inside the page. Match a supplied background even
+	// when the page and the system have opposite light/dark preferences.
+	if c := o.background; c != 0 {
+		r, g, b := c>>16&255, c>>8&255, c&255
+		if 299*r+587*g+114*b < 128000 {
+			return windowBackground(c), colorDarkForeground, colorDarkHover, colorDarkPressed
+		}
+		return windowBackground(c), colorLightForeground, colorLightHover, colorLightPressed
+	}
 	if o.dark {
 		return colorDarkBackground, colorDarkForeground, colorDarkHover, colorDarkPressed
 	}

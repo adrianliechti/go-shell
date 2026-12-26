@@ -29,6 +29,7 @@ typedef struct {
 typedef struct {
     uintptr_t hooks;
     const char *url, *title, *loading, *consoleScript;
+    uint32_t background;
     int width, height, minWidth, minHeight, maxWidth, maxHeight;
     bool sized, ownTitle, fixed, overlay, microphone;
     bool auxiliary, hideOnClose, focusEvents, pageEvents;

@@ -625,7 +625,9 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
 
     WKWebView *webView = [[WKWebView alloc] initWithFrame:frame configuration:configuration];
 
-    // Draw the window background instead of white until the page paints.
+    // Match the initial page and overscroll area to the host, including
+    // the clear background of a floating window or tray panel.
+    webView.underPageBackgroundColor = controller.window.backgroundColor;
     @try {
         [webView setValue:@NO forKey:@"drawsBackground"];
     } @catch (NSException *exception) {
@@ -1284,7 +1286,9 @@ bool ShellRun(const ShellAppOptions *o) {
         NSApp.delegate = app;
         BuildMenu(app, MenuDefinitions(o->fileMenu));
 
-        if (o->trayIconLength > 0) {
+        // Start loading the visible page before the hidden tray web view.
+        bool ok = o->hidden || shellOpenAppWindow(true);
+        if (ok && o->trayIconLength > 0) {
             app.trayClick = o->trayClick;
             ShellSetTrayMenu(o->trayMenu);
             [app installTrayWithURL:[NSURL URLWithString:@(o->trayURL)]
@@ -1292,13 +1296,10 @@ bool ShellRun(const ShellAppOptions *o) {
                             tooltip:@(o->trayTooltip)
                                size:NSMakeSize(o->trayWidth, o->trayHeight)
                         environment:@(o->trayEnvironment)];
+            ok = app.statusItem != nil;
         }
 
-        bool ok = !o->trayIconLength || app.statusItem != nil;
-        if (ok && !o->hidden) {
-            ok = shellOpenAppWindow(true);
-            if (ok) [NSApp activateIgnoringOtherApps:YES];
-        }
+        if (ok && !o->hidden) [NSApp activateIgnoringOtherApps:YES];
         if (o->systemEvents) [app observeSystemEvents];
         if (ok) [NSApp run];
         if (o->systemEvents) [app stopSystemEvents];

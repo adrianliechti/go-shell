@@ -76,14 +76,36 @@ func run(opts Options) error {
 	}
 
 	if !opts.Hidden {
-		if _, err := a.openWindow(opts.URL, initialWindow(opts)); err != nil {
+		if err := a.openInitialWindow(); err != nil {
 			return err
 		}
+	}
+
+	// Give the visible page a head start over the hidden tray browser.
+	if opts.Tray != nil && opts.Tray.OnClick == nil && !quitRequested.Load() {
+		if err := a.openPopover(); err != nil && !errors.Is(err, errWindowNotRunning) {
+			return err
+		}
+	}
+	if quitRequested.Load() {
+		return nil
 	}
 
 	opts.single.ready()
 	a.loop()
 	return nil
+}
+
+func (a *winApp) openInitialWindow() error {
+	hooks := initialWindow(a.opts)
+	_, err := a.openWindow(a.opts.URL, hooks)
+	// A close or Quit while WebView2 is starting is a normal shutdown.
+	// The window hasn't taken ownership of its callbacks yet.
+	if errors.Is(err, ErrWindowClosed) || errors.Is(err, errWindowNotRunning) {
+		hooks.closed()
+		return nil
+	}
+	return err
 }
 
 func openExternalURL(rawURL string) {

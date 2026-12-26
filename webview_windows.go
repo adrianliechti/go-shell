@@ -89,7 +89,7 @@ func (sw *shellWindow) navigate(slot int, content string) error {
 }
 
 func (sw *shellWindow) eval(script string) {
-	if !sw.closed {
+	if sw.core != nil && !sw.closed {
 		sw.core.call(coreExecuteScript, uintptr(unsafe.Pointer(utf16(script))), 0)
 	}
 }
@@ -163,7 +163,7 @@ func (sw *shellWindow) configureWebView(spec windowSpec) error {
 	if spec.External {
 		return nil
 	}
-	return sw.installScript(windowScript(spec.overlay, sw.popover))
+	return sw.installScript(sw.windowScript(spec.overlay))
 }
 
 // COM setters report failure through HRESULT, independently of GetLastError.

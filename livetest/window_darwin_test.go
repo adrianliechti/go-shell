@@ -49,6 +49,8 @@ func TestMain(m *testing.M) {
 		switch mode {
 		case "overlay":
 			err = overlayApp()
+		case "transport":
+			err = transportApp()
 		case "click":
 			err = clickOnlyApp(icon.Bytes())
 		case "panel":
@@ -105,6 +107,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Exit(<-code)
+}
+
+func TestWebViewBackground(t *testing.T) {
+	w := create(t, shell.WindowOptions{Hidden: true, BackgroundColor: "#123456"})
+	if !checkBackground(w.Handle()) {
+		t.Fatal("window and WKWebView must share the configured background")
+	}
 }
 
 func TestWindow(t *testing.T) {

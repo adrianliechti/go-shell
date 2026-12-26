@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+func TestWindowBackground(t *testing.T) {
+	app := Options{BackgroundColor: "#1245Ab"}
+	for _, tc := range []struct {
+		window WindowOptions
+		want   uint32
+	}{
+		{WindowOptions{}, 0xff1245ab},
+		{WindowOptions{BackgroundColor: "#000000"}, 0xff000000},
+		{WindowOptions{BackgroundColor: "#FFFFFF"}, 0xffffffff},
+		{WindowOptions{Transparent: true, Frameless: true}, 0},
+		{WindowOptions{External: true}, 0},
+	} {
+		s, err := resolveSpec(app, tc.window)
+		if err != nil || s.background != tc.want {
+			t.Errorf("window %+v: got %#x, %v, want %#x", tc.window, s.background, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"123456", "#123", "#12345678", "#12xx56", "#+12345"} {
+		if _, err := resolveSpec(app, WindowOptions{BackgroundColor: bad}); err == nil {
+			t.Errorf("window accepted invalid color %q", bad)
+		}
+		if err := Run(Options{Title: "test", BackgroundColor: bad}); err == nil || !strings.Contains(err.Error(), "BackgroundColor") {
+			t.Errorf("Run with invalid color %q returned %v", bad, err)
+		}
+	}
+}
+
 func TestWindowSpecValidate(t *testing.T) {
 	tests := []struct {
 		name string

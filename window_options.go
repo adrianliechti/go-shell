@@ -41,6 +41,11 @@ type WindowOptions struct {
 	// Title replaces Options.Title in this window's title bar.
 	Title string
 
+	// BackgroundColor overrides Options.BackgroundColor for this window.
+	// Transparent windows always have a clear background. External windows
+	// do not inherit the app's color.
+	BackgroundColor string
+
 	// Path opens this page of the app instead of its start page, an absolute
 	// path such as "/settings". Params are added to its query.
 	Path string
