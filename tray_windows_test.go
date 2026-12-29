@@ -105,15 +105,15 @@ func TestPopoverRectLargerThanWorkArea(t *testing.T) {
 
 func TestTrayClickBeforePopoverReady(t *testing.T) {
 	a := &winApp{opts: Options{Tray: &TrayOptions{}}}
-	a.trayClick()
+	a.trayClick(false)
 	if !a.popoverPending {
 		t.Fatal("first click during startup was lost")
 	}
-	a.trayClick()
+	a.trayClick(false)
 	if a.popoverPending {
 		t.Fatal("second click did not cancel a pending popover")
 	}
-	a.trayClick()
+	a.trayClick(false)
 	a.hidePopover()
 	if a.popoverPending {
 		t.Fatal("opening another window left a pending popover")

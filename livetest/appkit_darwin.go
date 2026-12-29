@@ -131,6 +131,24 @@ static int trayAction(bool click) {
     return count;
 }
 
+@interface ShellApp (TrayTest)
+- (void)handleTrayClick:(BOOL)context;
+@end
+
+static void rightClickTray(void) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [ShellCurrentApp() handleTrayClick:YES];
+    });
+}
+
+static bool trayPopoverVisible(void) {
+    __block bool visible;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        visible = ShellCurrentApp().trayPanel.visible;
+    });
+    return visible;
+}
+
 // A real session would follow the user's pointer and drop the file under it.
 static void interceptDrags(void) {
     SEL begin = @selector(beginDraggingSessionWithItems:event:source:);
@@ -190,6 +208,10 @@ func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(hand
 func checkBackground(handle uintptr) bool { return bool(C.checkBackground(C.uintptr_t(handle))) }
 
 func trayAction(click bool) int { return int(C.trayAction(C.bool(click))) }
+
+func rightClickTray() { C.rightClickTray() }
+
+func trayPopoverVisible() bool { return bool(C.trayPopoverVisible()) }
 
 func focusNotifications(handle uintptr) { C.focusNotifications(C.uintptr_t(handle)) }
 

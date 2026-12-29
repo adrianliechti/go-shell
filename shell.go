@@ -113,9 +113,9 @@ type Options struct {
 	ZoomCommands bool
 
 	// Tray adds an icon to the macOS menu bar or Windows notification area.
-	// It opens a popover or calls Tray.OnClick. With a tray the
-	// app keeps running after its last window closes, until the user quits it
-	// or the app calls Quit.
+	// Click actions can open a popover, show a menu, or call a handler. With a
+	// tray the app keeps running after its last window closes, until the user
+	// quits it or the app calls Quit.
 	Tray *TrayOptions
 
 	// Hidden starts the app without a window, only its tray icon; ShowWindow

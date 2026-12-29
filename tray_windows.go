@@ -260,9 +260,7 @@ func (t *trayIcon) remove() {
 }
 
 // event handles the icon's callback message (NOTIFYICON_VERSION_4: the event
-// in the low word of lParam). A left click and the keyboard do what the tray
-// was set up to do on a click; a right click prefers the menu, then the
-// popover if requested, and otherwise does the same as a left click.
+// in the low word of lParam). The native menu takes precedence on right click.
 func (t *trayIcon) event(wp, lp uintptr) {
 	switch lp & 0xFFFF {
 	case wmContextMenu:
@@ -270,34 +268,52 @@ func (t *trayIcon) event(wp, lp uintptr) {
 			t.app.showTrayMenu()
 			return
 		}
-		if t.app.opts.Tray.PopoverOnRightClick {
-			t.app.trayPopoverClick()
-			return
-		}
 
-		t.app.trayClick()
+		t.app.trayClick(true)
 
 	case ninSelect, ninKeySelect:
-		t.app.trayClick()
+		t.app.trayClick(false)
 	}
 }
 
 // trayClick runs the app's click handler, or toggles the popover.
-func (a *winApp) trayClick() {
-	if f := a.opts.Tray.OnClick; f != nil {
+func (a *winApp) trayClick(right bool) {
+	if f := a.opts.Tray.clickHandler(right); f != nil {
 		a.trayEvents.post(f)
 		return
 	}
-	a.trayPopoverClick()
-}
 
-func (a *winApp) trayPopoverClick() {
 	// The icon is already interactive during WebView2's nested message loop.
 	if a.popover == nil {
 		a.popoverPending = !a.popoverPending
 		return
 	}
 	a.togglePopover()
+}
+
+func toggleTrayPopover() error {
+	mainQueue.Lock()
+	hwnd := mainQueue.hwnd
+	if hwnd == 0 {
+		mainQueue.Unlock()
+		return errWindowNotRunning
+	}
+	return enqueueWindowRequest(hwnd, func(a *winApp) error {
+		if a.tray == nil {
+			return errNoTray
+		}
+		if a.popover != nil {
+			a.togglePopover()
+			return nil
+		}
+
+		a.popoverPending = !a.popoverPending
+		err := a.openPopover()
+		if err != nil {
+			a.popoverPending = false
+		}
+		return err
+	})
 }
 
 // showTrayMenu tracks the tray menu, owned by the app window, and hands the

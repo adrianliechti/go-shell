@@ -82,7 +82,7 @@ func run(opts Options) error {
 	}
 
 	// Give the visible page a head start over the hidden tray browser.
-	if opts.Tray != nil && (opts.Tray.OnClick == nil || opts.Tray.PopoverOnRightClick) && !quitRequested.Load() {
+	if opts.Tray != nil && opts.Tray.preloadPopover() && a.popover == nil && !quitRequested.Load() {
 		if err := a.openPopover(); err != nil && !errors.Is(err, errWindowNotRunning) {
 			return err
 		}

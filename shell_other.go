@@ -39,6 +39,8 @@ func unregisterHotkey(int) error                              { return errors.Er
 
 func setTrayMenu([]MenuItem) error { return errors.ErrUnsupported }
 
+func toggleTrayPopover() error { return errors.ErrUnsupported }
+
 func darkMode() bool { return false }
 
 func listDisplays() ([]Display, error) { return nil, errors.ErrUnsupported }

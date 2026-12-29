@@ -410,6 +410,8 @@ func panelApp() error {
 func clickOnlyApp(icon []byte) error {
 	result := make(chan error, 1)
 	clicked := make(chan struct{}, 1)
+	toggled := make(chan error, 1)
+	trayLoaded := make(chan struct{}, 1)
 	ready := make(chan struct{}, 1)
 	go func() {
 		defer shell.Quit()
@@ -429,20 +431,58 @@ func clickOnlyApp(icon []byte) error {
 		}
 		select {
 		case <-clicked:
-			result <- nil
 		case <-time.After(5 * time.Second):
-			result <- errors.New("tray click never arrived")
+			result <- errors.New("left click never arrived")
+			return
 		}
+		rightClickTray()
+		select {
+		case err := <-toggled:
+			if err != nil {
+				result <- err
+				return
+			}
+		case <-time.After(5 * time.Second):
+			result <- errors.New("right click never arrived")
+			return
+		}
+		select {
+		case <-trayLoaded:
+		case <-time.After(5 * time.Second):
+			result <- errors.New("the tray popover page did not load")
+			return
+		}
+		if !trayPopoverVisible() {
+			result <- errors.New("the tray popover did not open")
+			return
+		}
+		if err := shell.ToggleTrayPopover(); err != nil {
+			result <- err
+			return
+		}
+		if trayPopoverVisible() {
+			result <- errors.New("the tray popover did not close")
+			return
+		}
+		result <- nil
 	}()
 	err := shell.Run(shell.Options{
 		Title: "go-shell click test", Width: 320, Height: 180,
-		Tray: &shell.TrayOptions{Icon: icon, OnClick: func() { clicked <- struct{}{} }},
+		Tray: &shell.TrayOptions{
+			Icon:         icon,
+			Params:       map[string]string{"tray": "1"},
+			OnClick:      func() { clicked <- struct{}{} },
+			OnRightClick: func() { toggled <- shell.ToggleTrayPopover() },
+		},
 		OnPageEvent: func(e shell.PageEvent) {
 			if e.Kind == shell.PageLoaded {
 				ready <- struct{}{}
 			}
 		},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("tray") == "1" {
+				trayLoaded <- struct{}{}
+			}
 			fmt.Fprint(w, "<!doctype html><title>go-shell live tests</title>")
 		}),
 	})

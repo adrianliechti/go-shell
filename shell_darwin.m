@@ -12,7 +12,8 @@ extern void shellContextMenuDone(const char *command, uintptr_t ctx);
 extern void shellShutdown(uintptr_t ctx);
 extern void shellDidFinishLaunching(void);
 extern void shellDisplaysChanged(void);
-extern void shellTrayEvent(const char *command);
+extern bool shellTrayClick(bool right);
+extern void shellTrayCommand(const char *command);
 extern void shellDrainMain(int stopping);
 
 extern bool shellOpenAppWindow(bool initial);
@@ -774,11 +775,7 @@ static NSImage *TrayMask(CGFloat radius) {
     return mask;
 }
 
-- (void)installTrayWithURL:(NSURL *)url
-                      icon:(NSData *)iconData
-                   tooltip:(NSString *)tooltip
-                      size:(NSSize)size
-               environment:(NSString *)environment {
+- (void)installTrayWithIcon:(NSData *)iconData tooltip:(NSString *)tooltip {
     NSImage *icon = [[NSImage alloc] initWithData:iconData];
     if (icon == nil || icon.size.height <= 0) {
         return;
@@ -793,11 +790,12 @@ static NSImage *TrayMask(CGFloat radius) {
     button.image = icon;
     button.toolTip = tooltip;
     button.target = self;
-    button.action = @selector(toggleTray:);
+    button.action = @selector(handleTrayAction:);
     // Like a menu, open on mouse down.
     [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
-    if (self.trayClick && !self.trayPopoverOnRightClick) return; // no popover or web view
+}
 
+- (void)prepareTrayWithURL:(NSURL *)url size:(NSSize)size environment:(NSString *)environment {
     // A non-activating panel takes the keyboard without activating the app,
     // so the app the user came from keeps its focus once the panel closes.
     NSRect frame = NSMakeRect(0, 0, size.width, size.height);
@@ -902,14 +900,18 @@ static NSImage *TrayMask(CGFloat radius) {
 }
 
 - (void)trayCommand:(NSMenuItem *)item {
-    if (!self.shutdownStarted) shellTrayEvent([item.representedObject UTF8String]);
+    if (!self.shutdownStarted) shellTrayCommand([item.representedObject UTF8String]);
 }
 
-- (void)toggleTray:(id)sender {
-    if (self.shutdownStarted) return;
+- (void)handleTrayAction:(id)sender {
     NSEvent *event = NSApp.currentEvent;
     BOOL context = event.type == NSEventTypeRightMouseDown ||
                    (event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl));
+    [self handleTrayClick:context];
+}
+
+- (void)handleTrayClick:(BOOL)context {
+    if (self.shutdownStarted) return;
     if (context && self.trayMenu.numberOfItems) {
         [self closeTray];
         NSStatusBarButton *button = self.statusItem.button;
@@ -917,13 +919,23 @@ static NSImage *TrayMask(CGFloat radius) {
         button.highlighted = YES;
         [self.trayMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, y) inView:button];
         button.highlighted = NO;
-    } else if (self.trayClick && !(context && self.trayPopoverOnRightClick)) {
-        shellTrayEvent(NULL);
-    } else if (self.trayPanel.visible) {
+    } else if (!shellTrayClick(context)) {
+        [self toggleTrayPopover];
+    }
+}
+
+- (BOOL)toggleTrayPopover {
+    if (self.shutdownStarted || self.statusItem == nil) return NO;
+    if (self.prepareTrayPopover != nil) {
+        self.prepareTrayPopover(self);
+        self.prepareTrayPopover = nil;
+    }
+    if (self.trayPanel.visible) {
         [self closeTray];
     } else {
         [self openTray];
     }
+    return YES;
 }
 
 - (void)openTray {
@@ -1288,6 +1300,10 @@ void ShellSetTrayMenu(const char *items) {
     gApp.trayMenu = PopupMenu(MenuDefinitions(items), gApp, @selector(trayCommand:));
 }
 
+bool ShellToggleTrayPopover(void) {
+    return [gApp toggleTrayPopover];
+}
+
 // ShellContextMenu pops up a menu at the mouse pointer, in the window
 // beneath it, as Electron's Menu.popup does, and reports the chosen item's
 // command (NULL when dismissed).
@@ -1364,15 +1380,22 @@ bool ShellRun(const ShellAppOptions *o) {
         // Start loading the visible page before the hidden tray web view.
         bool ok = o->hidden || shellOpenAppWindow(true);
         if (ok && o->trayIconLength > 0) {
-            app.trayClick = o->trayClick;
-            app.trayPopoverOnRightClick = o->trayPopoverOnRightClick;
             ShellSetTrayMenu(o->trayMenu);
-            [app installTrayWithURL:[NSURL URLWithString:@(o->trayURL)]
-                               icon:[NSData dataWithBytes:o->trayIcon length:o->trayIconLength]
-                            tooltip:@(o->trayTooltip)
-                               size:NSMakeSize(o->trayWidth, o->trayHeight)
-                        environment:@(o->trayEnvironment)];
+            [app installTrayWithIcon:[NSData dataWithBytes:o->trayIcon length:o->trayIconLength]
+                             tooltip:@(o->trayTooltip)];
             ok = app.statusItem != nil;
+            if (ok) {
+                NSURL *url = [NSURL URLWithString:@(o->trayURL)];
+                NSSize size = NSMakeSize(o->trayWidth, o->trayHeight);
+                NSString *environment = @(o->trayEnvironment);
+                if (o->preloadTrayPopover) {
+                    [app prepareTrayWithURL:url size:size environment:environment];
+                } else {
+                    app.prepareTrayPopover = ^(ShellApp *owner) {
+                        [owner prepareTrayWithURL:url size:size environment:environment];
+                    };
+                }
+            }
         }
 
         if (ok && !o->hidden) [NSApp activateIgnoringOtherApps:YES];
