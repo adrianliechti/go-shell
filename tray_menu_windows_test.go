@@ -142,6 +142,56 @@ func TestRightClickWithoutAMenuIsAClick(t *testing.T) {
 	}
 }
 
+func TestTrayClickHandlers(t *testing.T) {
+	clicks := make(chan string, 3)
+	a, owners := trayApp(TrayOptions{
+		OnClick:      func() { clicks <- "fallback" },
+		OnLeftClick:  func() { clicks <- "left" },
+		OnRightClick: func() { clicks <- "right" },
+	}, "")
+	for _, event := range []uintptr{wmContextMenu, ninSelect, ninKeySelect} {
+		a.tray.event(0, event)
+	}
+
+	for _, want := range []string{"right", "left", "left"} {
+		select {
+		case got := <-clicks:
+			if got != want {
+				t.Fatalf("handler = %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s handler did not run", want)
+		}
+	}
+
+	if a.popoverPending {
+		t.Fatal("a handled click requested the popover")
+	}
+
+	a.trayMenu = []MenuItem{{Title: "Settings", Command: "settings"}}
+	a.tray.event(0, wmContextMenu)
+	a.tray.event(0, ninSelect)
+	if len(*owners) != 1 {
+		t.Fatal("right click did not open the native menu")
+	}
+	select {
+	case got := <-clicks:
+		if got != "left" {
+			t.Fatalf("menu click called the %q handler", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("left handler did not run after the menu closed")
+	}
+}
+
+func TestTrayLeftHandlerKeepsTheDefaultRightAction(t *testing.T) {
+	a, _ := trayApp(TrayOptions{OnLeftClick: func() {}}, "")
+	a.tray.event(0, wmContextMenu)
+	if !a.popoverPending {
+		t.Fatal("right click did not request the popover")
+	}
+}
+
 func TestNoMenuOnceTheAppIsStopping(t *testing.T) {
 	a, owners := trayApp(TrayOptions{Menu: []MenuItem{{Title: "A", Command: "a"}}, OnMenuCommand: func(string) {}}, "a")
 	a.stopping = true

@@ -535,14 +535,19 @@ from the Dock or Finder does the same. `Quit` closes the windows, runs
 
 #### Click handler and native menu
 
-`TrayOptions.OnClick` replaces the popover. A right click opens `Menu` when
-present and otherwise follows the normal click action.
+Use `OnLeftClick` and `OnRightClick` to give each click its own action.
+Keyboard activation uses `OnLeftClick`, and Control-click on macOS uses the
+right-click action. A native `Menu` takes precedence on right click. For any
+click without a specific handler, the shell calls `OnClick` if set or toggles
+the popover by default. A handler can also call `ToggleTrayPopover()` directly.
+For a custom left-click action and a right-click popover, set `OnLeftClick`
+and leave `Menu`, `OnRightClick`, and `OnClick` unset.
 
 ```go
 func tray(icon []byte) *shell.TrayOptions {
 	return &shell.TrayOptions{
 		Icon: icon,
-		OnClick: func() {
+		OnLeftClick: func() {
 			if err := shell.ShowWindow(nil); err != nil {
 				log.Print(err)
 			}

@@ -8,11 +8,11 @@ import (
 )
 
 // TrayOptions configures the tray icon: an item in the macOS menu bar or an
-// icon in the Windows notification area. Clicking it opens a popover anchored
-// to the icon that shows one of the app's pages, the start address with Params
-// added to its query. The popover's page stays loaded while it is hidden, so it
-// opens instantly; it closes when the user clicks elsewhere, presses Escape, or
-// the app opens or shows a window.
+// icon in the Windows notification area. By default, clicking it opens a
+// popover anchored to the icon that shows the app's start address with Params
+// added to its query. The popover's page stays loaded while it is hidden. It
+// closes when the user clicks elsewhere, presses Escape, or the app opens or
+// shows a window.
 type TrayOptions struct {
 	// Icon is a PNG template: only its alpha channel counts. macOS tints it to
 	// match the menu bar; Windows draws it white on a dark taskbar and black
@@ -34,18 +34,43 @@ type TrayOptions struct {
 	Width  int
 	Height int
 
-	// OnClick replaces the popover: a click on the icon calls it, on a goroutine
-	// of its own, and no popover or page is created. The app decides what the
-	// click does, usually ShowWindow.
+	// OnClick is the fallback for either click when its specific handler is
+	// nil. A native Menu takes precedence on right click.
 	OnClick func()
+
+	// OnLeftClick handles a left click or keyboard activation. If nil, the
+	// shell calls OnClick if set, otherwise it toggles the tray popover.
+	// Tray callbacks run in order off the main thread and can call ShowWindow
+	// or ToggleTrayPopover.
+	OnLeftClick func()
+
+	// OnRightClick handles a right click, including Control-click on macOS,
+	// when there is no native Menu. If nil, the shell calls OnClick if set,
+	// otherwise it toggles the tray popover.
+	OnRightClick func()
 
 	// Menu is a native menu that a right click on the icon opens, with
 	// OnMenuCommand receiving the chosen item's Command on a goroutine of its
 	// own, in order. Only Title, Command, Disabled and Separator count; every
-	// other item needs a Title and a Command. Without a Menu a right click does
-	// what a left click does. SetTrayMenu replaces it while the app runs.
+	// other item needs a Title and a Command. SetTrayMenu replaces it while the
+	// app runs.
 	Menu          []MenuItem
 	OnMenuCommand func(command string)
+}
+
+func (t *TrayOptions) clickHandler(right bool) func() {
+	handler := t.OnLeftClick
+	if right {
+		handler = t.OnRightClick
+	}
+	if handler != nil {
+		return handler
+	}
+	return t.OnClick
+}
+
+func (t *TrayOptions) preloadPopover() bool {
+	return t.clickHandler(false) == nil || t.clickHandler(true) == nil
 }
 
 func (t *TrayOptions) validate() error {
@@ -61,7 +86,7 @@ func (t *TrayOptions) validate() error {
 		return errors.New("shell: Tray.Icon must be a PNG")
 	}
 
-	if (t.OnClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !desktopSupported {
+	if !desktopSupported && (t.OnClick != nil || t.OnLeftClick != nil || t.OnRightClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) {
 		return errors.ErrUnsupported
 	}
 
@@ -84,9 +109,11 @@ func (t *TrayOptions) validate() error {
 	return nil
 }
 
+var errNoTray = errors.New("shell: the app has no tray icon")
+
 func (t *TrayOptions) checkMenuReceiver(items []MenuItem) error {
 	if t == nil {
-		return errors.New("shell: the app has no tray icon")
+		return errNoTray
 	}
 	if len(items) > 0 && t.OnMenuCommand == nil {
 		return errors.New("shell: Tray.Menu needs Tray.OnMenuCommand to receive the chosen command")
@@ -128,6 +155,18 @@ func SetTrayMenu(items []MenuItem) error {
 	}
 
 	return setTrayMenu(append([]MenuItem(nil), items...))
+}
+
+// ToggleTrayPopover opens or closes the popover anchored to the tray icon.
+// Call it from a worker goroutine while Run is active with Tray configured.
+func ToggleTrayPopover() error {
+	if !desktopSupported {
+		return errors.ErrUnsupported
+	}
+	if !running.Load() {
+		return errWindowNotRunning
+	}
+	return toggleTrayPopover()
 }
 
 // ShowWindow raises a main window, skipping auxiliary and floating windows.

@@ -41,7 +41,7 @@ extern void shellFocusChanged(uintptr_t ctx, bool focused);
 // open.
 @property(strong) NSStatusItem *statusItem;
 @property(strong) NSMenu *trayMenu;
-@property BOOL trayClick;
+@property(copy) void (^prepareTrayPopover)(ShellApp *app);
 @property(strong) NSPanel *trayPanel;
 @property(strong) ShellWindow *trayView;
 @property(strong) id trayLocalMonitor;

@@ -99,7 +99,7 @@ func run(opts Options) error {
 		defer C.free(config.trayIcon)
 		config.trayIconLength = C.size_t(len(t.Icon))
 		config.trayWidth, config.trayHeight = C.int(t.Width), C.int(t.Height)
-		config.trayClick = C.bool(t.OnClick != nil)
+		config.preloadTrayPopover = C.bool(t.preloadPopover())
 		items, err := json.Marshal(t.Menu)
 		if err != nil {
 			return err
@@ -288,12 +288,30 @@ func setTrayMenu(items []MenuItem) error {
 	})
 }
 
-//export shellTrayEvent
-func shellTrayEvent(value *C.char) {
-	tray := darwinApp.opts.Tray
-	if value == nil {
-		darwinApp.trayEvents.post(tray.OnClick)
-	} else if fn := tray.OnMenuCommand; fn != nil {
+func toggleTrayPopover() error {
+	return runOnMain(func() error {
+		if darwinApp.opts.Tray == nil {
+			return errNoTray
+		}
+		if !C.ShellToggleTrayPopover() {
+			return errWindowNotRunning
+		}
+		return nil
+	})
+}
+
+//export shellTrayClick
+func shellTrayClick(right C.bool) C.bool {
+	if fn := darwinApp.opts.Tray.clickHandler(bool(right)); fn != nil {
+		darwinApp.trayEvents.post(fn)
+		return true
+	}
+	return false
+}
+
+//export shellTrayCommand
+func shellTrayCommand(value *C.char) {
+	if fn := darwinApp.opts.Tray.OnMenuCommand; fn != nil {
 		command := C.GoString(value)
 		darwinApp.trayEvents.post(func() { fn(command) })
 	}

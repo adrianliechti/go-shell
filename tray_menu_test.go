@@ -59,6 +59,8 @@ func TestTrayCallbacksAreUnsupportedWhereThereIsNoNativeTray(t *testing.T) {
 
 	for name, tray := range map[string]TrayOptions{
 		"OnClick":       {Icon: testIcon(t), OnClick: func() {}},
+		"OnLeftClick":   {Icon: testIcon(t), OnLeftClick: func() {}},
+		"OnRightClick":  {Icon: testIcon(t), OnRightClick: func() {}},
 		"Menu":          {Icon: testIcon(t), Menu: []MenuItem{{Title: "A", Command: "a"}}, OnMenuCommand: func(string) {}},
 		"OnMenuCommand": {Icon: testIcon(t), OnMenuCommand: func(string) {}},
 	} {
@@ -69,6 +71,18 @@ func TestTrayCallbacksAreUnsupportedWhereThereIsNoNativeTray(t *testing.T) {
 
 	if err := SetTrayMenu(nil); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("SetTrayMenu = %v, want %v", err, errors.ErrUnsupported)
+	}
+	if err := ToggleTrayPopover(); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("ToggleTrayPopover = %v, want %v", err, errors.ErrUnsupported)
+	}
+}
+
+func TestToggleTrayPopoverNeedsTheShellRunning(t *testing.T) {
+	if !desktopSupported {
+		t.Skip("native tray requires macOS or Windows")
+	}
+	if err := ToggleTrayPopover(); !errors.Is(err, errWindowNotRunning) {
+		t.Fatalf("ToggleTrayPopover = %v, want %v", err, errWindowNotRunning)
 	}
 }
 

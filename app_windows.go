@@ -69,10 +69,8 @@ type task struct {
 }
 
 type windowRequest struct {
-	address string
-	show    bool
-	hooks   *windowHooks // the window's renderer and close callback
-	result  chan error
+	run    func(*winApp) error
+	result chan error
 }
 
 // mainQueue is the hand-off to the main thread. hwnd is the app window while
@@ -184,8 +182,14 @@ func requestWindow(hooks *windowHooks, show bool) error {
 		return err
 	}
 
+	return enqueueWindowRequest(hwnd, func(a *winApp) error { return a.showOrOpenWindow(address, show, hooks) })
+}
+
+// enqueueWindowRequest takes ownership of the mainQueue lock and waits for the
+// request to run outside any WebView2 window creation.
+func enqueueWindowRequest(hwnd uintptr, run func(*winApp) error) error {
 	result := make(chan error, 1)
-	mainQueue.requests = append(mainQueue.requests, windowRequest{address: address, show: show, hooks: hooks, result: result})
+	mainQueue.requests = append(mainQueue.requests, windowRequest{run: run, result: result})
 	mainQueue.Unlock()
 
 	procPostMessage.Call(hwnd, wmShellWake, 0, 0)
@@ -317,7 +321,11 @@ func (a *winApp) drain() {
 		}
 
 		for _, r := range requests {
-			r.result <- a.handleRequest(r)
+			if a.stopping || quitRequested.Load() {
+				r.result <- errWindowNotRunning
+			} else {
+				r.result <- r.run(a)
+			}
 		}
 	}
 }
@@ -334,21 +342,17 @@ func (a *winApp) wakeForRequests() {
 	}
 }
 
-func (a *winApp) handleRequest(r windowRequest) error {
-	if a.stopping || quitRequested.Load() {
-		return errWindowNotRunning
-	}
-
+func (a *winApp) showOrOpenWindow(address string, show bool, hooks *windowHooks) error {
 	a.hidePopover()
 
-	if r.show {
+	if show {
 		if sw := a.showTarget(); sw != nil {
 			sw.bringToFront()
 			return nil
 		}
 	}
 
-	_, err := a.openWindow(r.address, r.hooks)
+	_, err := a.openWindow(address, hooks)
 	return err
 }
 

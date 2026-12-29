@@ -22,6 +22,7 @@ var (
 
 	trayClicks   atomic.Int32
 	trayCommands commandLog
+	trayToggles  = make(chan error, 1)
 )
 
 type commandLog struct {
@@ -65,8 +66,10 @@ func trayOptions() *shell.TrayOptions {
 	png.Encode(&buf, icon)
 
 	return &shell.TrayOptions{
-		Icon:    buf.Bytes(),
-		OnClick: func() { trayClicks.Add(1) },
+		Icon:         buf.Bytes(),
+		Params:       map[string]string{"tray": "1"},
+		OnLeftClick:  func() { trayClicks.Add(1) },
+		OnRightClick: func() { trayToggles <- shell.ToggleTrayPopover() },
 		Menu: []shell.MenuItem{
 			{Title: "First", Command: "first"},
 			{Separator: true},
@@ -94,14 +97,39 @@ func waitForMenu(t *testing.T, open bool) uintptr {
 	return hwnd
 }
 
-func TestTrayClickCallsOnClick(t *testing.T) {
+func TestTrayClickCallsOnLeftClick(t *testing.T) {
 	app := appWindow(t)
 	before := trayClicks.Load()
 
 	// What Windows sends the app window for a left click on the icon.
 	procPostMessage.Call(app, wmTrayCallback, 0, ninSelect)
 
-	waitFor(t, "OnClick", func() bool { return trayClicks.Load() == before+1 })
+	waitFor(t, "OnLeftClick", func() bool { return trayClicks.Load() == before+1 })
+}
+
+func TestTrayRightClickCanToggleThePopover(t *testing.T) {
+	if err := shell.SetTrayMenu(nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := shell.SetTrayMenu(trayOptions().Menu); err != nil {
+			t.Error(err)
+		}
+		if err := shell.ShowWindow(nil); err != nil {
+			t.Error(err)
+		}
+	})
+
+	procPostMessage.Call(appWindow(t), wmTrayCallback, 0, wmContextMenu)
+	select {
+	case err := <-trayToggles:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("OnRightClick did not toggle the popover")
+	}
+	waitFor(t, "the tray popover page", func() bool { return served.has("/?tray=1") })
 }
 
 func TestTrayRightClickOpensTheNativeMenuAndAKeyboardChoiceReportsItsCommand(t *testing.T) {

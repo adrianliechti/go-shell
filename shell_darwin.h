@@ -15,7 +15,7 @@ typedef struct {
     const void *trayIcon;
     size_t trayIconLength;
     int trayWidth, trayHeight;
-    bool trayClick, systemEvents;
+    bool preloadTrayPopover, systemEvents;
 } ShellAppOptions;
 
 typedef struct {
@@ -45,6 +45,7 @@ void ShellQuit(void);
 void ShellPickPaths(const char *title, const char *name, const char *extensions, bool folder, bool multiple, bool save, uintptr_t ctx);
 void ShellMessage(const char *title, const char *message, bool confirm, uintptr_t ctx);
 void ShellSetTrayMenu(const char *items);
+bool ShellToggleTrayPopover(void);
 void ShellContextMenu(const char *items, uintptr_t ctx);
 
 uintptr_t ShellOpenWindow(const ShellWindowOptions *options);
