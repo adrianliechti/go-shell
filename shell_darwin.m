@@ -796,7 +796,7 @@ static NSImage *TrayMask(CGFloat radius) {
     button.action = @selector(toggleTray:);
     // Like a menu, open on mouse down.
     [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
-    if (self.trayClick) return; // no popover or web view
+    if (self.trayClick && !self.trayPopoverOnRightClick) return; // no popover or web view
 
     // A non-activating panel takes the keyboard without activating the app,
     // so the app the user came from keeps its focus once the panel closes.
@@ -917,7 +917,7 @@ static NSImage *TrayMask(CGFloat radius) {
         button.highlighted = YES;
         [self.trayMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, y) inView:button];
         button.highlighted = NO;
-    } else if (self.trayClick) {
+    } else if (self.trayClick && !(context && self.trayPopoverOnRightClick)) {
         shellTrayEvent(NULL);
     } else if (self.trayPanel.visible) {
         [self closeTray];
@@ -1365,6 +1365,7 @@ bool ShellRun(const ShellAppOptions *o) {
         bool ok = o->hidden || shellOpenAppWindow(true);
         if (ok && o->trayIconLength > 0) {
             app.trayClick = o->trayClick;
+            app.trayPopoverOnRightClick = o->trayPopoverOnRightClick;
             ShellSetTrayMenu(o->trayMenu);
             [app installTrayWithURL:[NSURL URLWithString:@(o->trayURL)]
                                icon:[NSData dataWithBytes:o->trayIcon length:o->trayIconLength]

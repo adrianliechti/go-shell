@@ -261,13 +261,17 @@ func (t *trayIcon) remove() {
 
 // event handles the icon's callback message (NOTIFYICON_VERSION_4: the event
 // in the low word of lParam). A left click and the keyboard do what the tray
-// was set up to do on a click; a right click opens the menu when there is one
-// and otherwise does the same.
+// was set up to do on a click; a right click prefers the menu, then the
+// popover if requested, and otherwise does the same as a left click.
 func (t *trayIcon) event(wp, lp uintptr) {
 	switch lp & 0xFFFF {
 	case wmContextMenu:
 		if len(t.app.trayMenu) > 0 {
 			t.app.showTrayMenu()
+			return
+		}
+		if t.app.opts.Tray.PopoverOnRightClick {
+			t.app.trayPopoverClick()
 			return
 		}
 
@@ -284,7 +288,10 @@ func (a *winApp) trayClick() {
 		a.trayEvents.post(f)
 		return
 	}
+	a.trayPopoverClick()
+}
 
+func (a *winApp) trayPopoverClick() {
 	// The icon is already interactive during WebView2's nested message loop.
 	if a.popover == nil {
 		a.popoverPending = !a.popoverPending

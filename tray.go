@@ -34,16 +34,20 @@ type TrayOptions struct {
 	Width  int
 	Height int
 
-	// OnClick replaces the popover: a click on the icon calls it, on a goroutine
-	// of its own, and no popover or page is created. The app decides what the
-	// click does, usually ShowWindow.
+	// OnClick handles left clicks on a goroutine of its own, usually to call
+	// ShowWindow. When set, no popover is created unless PopoverOnRightClick is set.
 	OnClick func()
+
+	// PopoverOnRightClick opens the popover on a right click when there is no
+	// native menu, even if OnClick handles left clicks.
+	PopoverOnRightClick bool
 
 	// Menu is a native menu that a right click on the icon opens, with
 	// OnMenuCommand receiving the chosen item's Command on a goroutine of its
 	// own, in order. Only Title, Command, Disabled and Separator count; every
 	// other item needs a Title and a Command. Without a Menu a right click does
-	// what a left click does. SetTrayMenu replaces it while the app runs.
+	// what a left click does unless PopoverOnRightClick is set. SetTrayMenu
+	// replaces it while the app runs.
 	Menu          []MenuItem
 	OnMenuCommand func(command string)
 }
@@ -61,7 +65,7 @@ func (t *TrayOptions) validate() error {
 		return errors.New("shell: Tray.Icon must be a PNG")
 	}
 
-	if (t.OnClick != nil || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !desktopSupported {
+	if (t.OnClick != nil || t.PopoverOnRightClick || len(t.Menu) > 0 || t.OnMenuCommand != nil) && !desktopSupported {
 		return errors.ErrUnsupported
 	}
 

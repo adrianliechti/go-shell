@@ -100,6 +100,7 @@ func run(opts Options) error {
 		config.trayIconLength = C.size_t(len(t.Icon))
 		config.trayWidth, config.trayHeight = C.int(t.Width), C.int(t.Height)
 		config.trayClick = C.bool(t.OnClick != nil)
+		config.trayPopoverOnRightClick = C.bool(t.PopoverOnRightClick)
 		items, err := json.Marshal(t.Menu)
 		if err != nil {
 			return err

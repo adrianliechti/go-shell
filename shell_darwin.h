@@ -15,7 +15,7 @@ typedef struct {
     const void *trayIcon;
     size_t trayIconLength;
     int trayWidth, trayHeight;
-    bool trayClick, systemEvents;
+    bool trayClick, trayPopoverOnRightClick, systemEvents;
 } ShellAppOptions;
 
 typedef struct {

@@ -142,6 +142,33 @@ func TestRightClickWithoutAMenuIsAClick(t *testing.T) {
 	}
 }
 
+func TestRightClickPopoverWithLeftClickHandler(t *testing.T) {
+	clicks := make(chan struct{}, 2)
+	a, owners := trayApp(TrayOptions{OnClick: func() { clicks <- struct{}{} }, PopoverOnRightClick: true}, "")
+
+	a.tray.event(0, wmContextMenu)
+	if !a.popoverPending {
+		t.Fatal("right click did not request the popover")
+	}
+
+	a.popoverPending = false
+	a.tray.event(0, ninSelect)
+	select {
+	case <-clicks:
+	case <-time.After(5 * time.Second):
+		t.Fatal("left click did not call OnClick")
+	}
+	if a.popoverPending {
+		t.Fatal("left click requested the popover")
+	}
+
+	a.trayMenu = []MenuItem{{Title: "Settings", Command: "settings"}}
+	a.tray.event(0, wmContextMenu)
+	if a.popoverPending || len(*owners) != 1 {
+		t.Fatal("right click did not prefer the native menu over the popover")
+	}
+}
+
 func TestNoMenuOnceTheAppIsStopping(t *testing.T) {
 	a, owners := trayApp(TrayOptions{Menu: []MenuItem{{Title: "A", Command: "a"}}, OnMenuCommand: func(string) {}}, "a")
 	a.stopping = true

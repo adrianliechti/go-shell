@@ -59,6 +59,7 @@ func TestTrayCallbacksAreUnsupportedWhereThereIsNoNativeTray(t *testing.T) {
 
 	for name, tray := range map[string]TrayOptions{
 		"OnClick":       {Icon: testIcon(t), OnClick: func() {}},
+		"RightClick":    {Icon: testIcon(t), PopoverOnRightClick: true},
 		"Menu":          {Icon: testIcon(t), Menu: []MenuItem{{Title: "A", Command: "a"}}, OnMenuCommand: func(string) {}},
 		"OnMenuCommand": {Icon: testIcon(t), OnMenuCommand: func(string) {}},
 	} {
