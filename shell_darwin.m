@@ -670,6 +670,19 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
     [self.activeWindow shellPerformCommand:sender];
 }
 
+- (void)shellCloseWindow:(id)sender {
+    [NSApp sendAction:@selector(performClose:) to:nil from:sender];
+}
+
+- (void)shellCloseAll:(id)sender {
+    // Use the same delegate path as the red close button, including HideOnClose.
+    for (ShellWindow *window in self.windows.copy) {
+        if (!window.closed && !window.auxiliary && !window.floating) {
+            [window.window performClose:sender];
+        }
+    }
+}
+
 - (void)showCommandStatesOf:(ShellWindow *)window {
     [self.commandItems enumerateKeysAndObjectsUsingBlock:^(NSString *command, NSMenuItem *item, BOOL *stop) {
         NSNumber *enabled = window.commandStates[command] ?: self.commandDefaults[command];
@@ -1108,7 +1121,7 @@ static NSMenuItem *CommandMenuItem(ShellApp *app, NSDictionary *definition) {
     return item;
 }
 
-static void BuildMenu(ShellApp *app, NSArray *customFileItems) {
+static void BuildMenu(ShellApp *app, NSArray *customFileItems, BOOL closeCommands) {
     NSString *appName = [NSProcessInfo processInfo].processName;
 
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:appName];
@@ -1137,7 +1150,19 @@ static void BuildMenu(ShellApp *app, NSArray *customFileItems) {
             [fileMenu addItem:item];
         }
     }
-    [fileMenu addItem:MenuItem(@"Close Window", @selector(performClose:), @"W", 0)];
+    if (closeCommands) {
+        // AppKit inserts an Option-only Close All next to performClose:.
+        // Forward that action so the two commands always appear separately.
+        NSMenuItem *close = MenuItem(@"Close Window", @selector(shellCloseWindow:), @"W", 0);
+        close.target = app;
+        [fileMenu addItem:close];
+        NSMenuItem *closeAll = MenuItem(@"Close All", @selector(shellCloseAll:), @"w",
+            NSEventModifierFlagCommand | NSEventModifierFlagOption);
+        closeAll.target = app;
+        [fileMenu addItem:closeAll];
+    } else {
+        [fileMenu addItem:MenuItem(@"Close Window", @selector(performClose:), @"W", 0)];
+    }
 
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
     [editMenu addItem:MenuItem(@"Undo", @selector(undo:), @"z", 0)];
@@ -1375,7 +1400,7 @@ bool ShellRun(const ShellAppOptions *o) {
 
         gApp = app;
         NSApp.delegate = app;
-        BuildMenu(app, MenuDefinitions(o->fileMenu));
+        BuildMenu(app, MenuDefinitions(o->fileMenu), o->closeCommands);
 
         // Start loading the visible page before the hidden tray web view.
         bool ok = o->hidden || shellOpenAppWindow(true);

@@ -37,6 +37,8 @@ func TestMain(m *testing.M) {
 		switch mode {
 		case "overlay":
 			err = overlayApp()
+		case "close-commands":
+			err = closeCommandsApp()
 		case "transport":
 			err = transportApp()
 		default:
@@ -95,6 +97,64 @@ func TestMain(m *testing.M) {
 func isWindow(hwnd uintptr) bool {
 	v, _, _ := procIsWindow.Call(hwnd)
 	return v != 0
+}
+
+func TestOverlayCloseCommands(t *testing.T) {
+	runTestApp(t, "close-commands")
+}
+
+// Exercise the actual WebView2 bridge. The first command must close only its
+// sender, leaving the original window alive until the last window closes both.
+func closeCommandsApp() error {
+	ready := make(chan struct{})
+	var once sync.Once
+	result := make(chan error, 1)
+	go func() {
+		<-ready
+		closed := make(chan struct{})
+		_, err := shell.NewWindow(shell.WindowOptions{
+			Params:  map[string]string{"action": "close-window"},
+			OnClose: func() { close(closed) },
+		})
+		if err == nil {
+			<-closed
+			_, err = shell.NewWindow(shell.WindowOptions{Params: map[string]string{"action": "close-all"}})
+		}
+		result <- err
+		if err != nil {
+			shell.Quit()
+		}
+	}()
+	err := shell.Run(shell.Options{
+		Title: "go-shell close test", Width: 480, Height: 300,
+		TitleBar:      shell.TitleBarOptions{Overlay: true},
+		CloseCommands: true,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if r.URL.Query().Get("action") == "" {
+				once.Do(func() { close(ready) })
+				fmt.Fprint(w, "<!doctype html><title>main</title>")
+				return
+			}
+			fmt.Fprint(w, `<!doctype html><script>
+				window.dispatchEvent(new CustomEvent('shell:command', {
+					detail: new URLSearchParams(location.search).get('action')
+				}))
+			</script>`)
+		}),
+	})
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-result:
+		return err
+	default:
+		return errors.New("application closed before Close All")
+	}
 }
 
 func send(hwnd uintptr, msg, wparam uintptr) {

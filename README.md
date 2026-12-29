@@ -445,6 +445,12 @@ On macOS, `Key` uses Command as the primary modifier; `Shift`, `Alt`, and
 commands. Windows applications own their title-bar menu and keyboard commands;
 the published insets let that UI avoid the native window controls.
 
+Set `Options.CloseCommands` to add **Close All** after **Close Window** in
+the macOS File menu. A Windows overlay title bar can then request either
+action by dispatching a `shell:command` event with detail `"close-window"`
+or `"close-all"`. These actions follow the native close button and honor
+`HideOnClose`. **Close All** leaves floating and auxiliary windows alone.
+
 The View menu's Actual Size, Zoom In and Zoom Out zoom the web view. An app
 that zooms its content itself, such as a browser zooming the page it shows
 but not its toolbar, sets `ZoomCommands`: the items then dispatch

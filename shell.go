@@ -104,6 +104,12 @@ type Options struct {
 	// commands in their web title bar.
 	FileMenu []MenuItem
 
+	// CloseCommands adds Close All after Close Window in the macOS File
+	// menu. On Windows, an overlay title bar can dispatch "shell:command"
+	// with detail "close-window" or "close-all" to request a native close.
+	// Close All skips auxiliary and floating windows and respects HideOnClose.
+	CloseCommands bool
+
 	// ZoomCommands is for an app that zooms its content itself. The View
 	// menu's Actual Size, Zoom In and Zoom Out dispatch "shell:command"
 	// events on window, with detail "actual-size", "zoom-in" and

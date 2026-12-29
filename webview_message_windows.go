@@ -24,9 +24,18 @@ func (sw *shellWindow) windowScript(overlay bool) string {
 	}
 	if overlay {
 		script += windowDragScript
+		if sw.app.opts.CloseCommands {
+			script += windowCloseScript
+		}
 	}
 	return `if (window === window.top) {` + script + `}`
 }
+
+// The native side also checks the opt-in because pages can post web messages directly.
+const windowCloseScript = `window.addEventListener('shell:command', ({ detail }) => {
+	if (detail === 'close-window' || detail === 'close-all')
+		window.chrome.webview.postMessage({shell: detail});
+});`
 
 type webMessage struct {
 	Action string `json:"shell"`
@@ -87,6 +96,20 @@ func (sw *shellWindow) handleWebMessage(msg webMessage) {
 			}
 		case "system-menu":
 			showSystemMenu(sw.hwnd, cursorPosition())
+		case "close-window", "close-all":
+			if !sw.app.opts.CloseCommands {
+				return
+			}
+			// WM_CLOSE follows the caption button's path, including HideOnClose.
+			if msg.Action == "close-window" {
+				procPostMessage.Call(sw.hwnd, wmClose, 0, 0)
+				return
+			}
+			for _, window := range sw.app.windows {
+				if !window.closed && !window.auxiliary && !window.floating {
+					procPostMessage.Call(window.hwnd, wmClose, 0, 0)
+				}
+			}
 		}
 	}
 }

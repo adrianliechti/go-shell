@@ -34,6 +34,27 @@ static void userClose(uintptr_t handle) {
     });
 }
 
+static bool performFileClose(uintptr_t handle) {
+    __block bool found = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSMenuItem *item in NSApp.mainMenu.itemArray) {
+            NSMenu *menu = item.submenu;
+            if (![menu.title isEqual:@"File"]) continue;
+            NSInteger i = [menu indexOfItemWithTitle:@"Close All"];
+            if (i < 2 || i != menu.numberOfItems - 1 ||
+                ![menu itemAtIndex:i - 2].isSeparatorItem ||
+                ![[menu itemAtIndex:i - 1].title isEqual:@"Close Window"] ||
+                [menu itemAtIndex:i].isAlternate) return;
+            if (handle) {
+                [(__bridge NSWindow *)(void *)handle makeKeyAndOrderFront:nil];
+            }
+            [menu performActionForItemAtIndex:handle ? i - 1 : i];
+            found = true;
+        }
+    });
+    return found;
+}
+
 static bool checkPanel(uintptr_t handle) {
     __block bool ok = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -201,7 +222,8 @@ func dragged(file bool) string {
 
 func postNotifications() { C.postNotifications() }
 
-func userClose(handle uintptr) { C.userClose(C.uintptr_t(handle)) }
+func userClose(handle uintptr)             { C.userClose(C.uintptr_t(handle)) }
+func performFileClose(handle uintptr) bool { return bool(C.performFileClose(C.uintptr_t(handle))) }
 
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
 

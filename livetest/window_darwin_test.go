@@ -80,6 +80,11 @@ func TestMain(m *testing.M) {
 
 	err := shell.Run(shell.Options{
 		Title: "go-shell live tests", Hidden: true,
+		FileMenu: []shell.MenuItem{
+			{Title: "New Window", Command: "new-window", Key: "n"},
+			{Separator: true},
+		},
+		CloseCommands: true,
 		Tray: &shell.TrayOptions{
 			Icon:          icon.Bytes(),
 			Menu:          []shell.MenuItem{{Title: "Initial", Command: "initial"}},
@@ -256,6 +261,26 @@ func TestNotifications(t *testing.T) {
 		}
 	}
 	_ = shell.DarkMode()
+}
+
+func TestFileMenuCloseCommands(t *testing.T) {
+	first := create(t, shell.WindowOptions{})
+	second := create(t, shell.WindowOptions{})
+	if !performFileClose(second.Handle()) || second.Handle() != 0 || first.Handle() == 0 {
+		t.Fatal("Close Window should close only the key window")
+	}
+	third := create(t, shell.WindowOptions{})
+	hide := create(t, shell.WindowOptions{HideOnClose: true})
+	aux := create(t, shell.WindowOptions{Auxiliary: true})
+	if !performFileClose(0) {
+		t.Fatal("File menu should end with a separator, Close Window, Close All")
+	}
+	if first.Handle() != 0 || third.Handle() != 0 {
+		t.Fatal("Close All left an ordinary window open")
+	}
+	if hide.Handle() == 0 || hide.Visible() || aux.Handle() == 0 {
+		t.Fatal("Close All should respect HideOnClose and leave auxiliary windows alone")
+	}
 }
 
 func TestUserCloseHidesAndProgrammaticCloseDestroys(t *testing.T) {

@@ -79,7 +79,8 @@ func run(opts Options) error {
 		titleBarHeight: C.int(opts.TitleBar.Height),
 		debug:          C.bool(opts.Debug), hidden: C.bool(opts.Hidden),
 		zoomCommands: C.bool(opts.ZoomCommands), microphone: C.bool(opts.Microphone),
-		systemEvents: C.bool(opts.OnSystemEvent != nil),
+		closeCommands: C.bool(opts.CloseCommands),
+		systemEvents:  C.bool(opts.OnSystemEvent != nil),
 	}
 	if opts.shutdown != nil {
 		handle := cgo.NewHandle(opts.shutdown)
