@@ -25,6 +25,7 @@ var (
 	systemEvents   = make(chan shell.SystemEvent, 64)
 	displayChanges = make(chan struct{}, 64)
 	settings       = make(chan string, 1)
+	menuCommands   = make(chan string, 2)
 	secondLaunch   = make(chan []string, 1)
 	instanceName   = fmt.Sprintf("go-shell.livetest.%d", os.Getpid())
 )
@@ -80,6 +81,10 @@ func TestMain(m *testing.M) {
 
 	err := shell.Run(shell.Options{
 		Title: "go-shell live tests", Hidden: true,
+		AppMenu: []shell.MenuItem{
+			{Title: "Settings…", Command: "settings", Key: ","},
+			{Title: "Disabled", Command: "disabled", Disabled: true},
+		},
 		FileMenu: []shell.MenuItem{
 			{Title: "New Window", Command: "new-window", Key: "n"},
 			{Separator: true},
@@ -101,6 +106,18 @@ func TestMain(m *testing.M) {
 				return
 			}
 			loaded()
+			if r.URL.Path == "/menu" {
+				fmt.Fprint(w, `<!doctype html><script>
+					const report = command => fetch('/command?' + command)
+					addEventListener('shell:command', e => report(e.detail))
+					report('ready')
+				</script>`)
+				return
+			}
+			if r.URL.Path == "/command" {
+				menuCommands <- r.URL.RawQuery
+				return
+			}
 			if r.URL.Path == "/settings" {
 				settings <- r.URL.RequestURI()
 			}
@@ -261,6 +278,16 @@ func TestNotifications(t *testing.T) {
 		}
 	}
 	_ = shell.DarkMode()
+}
+
+func TestAppMenu(t *testing.T) {
+	w := create(t, shell.WindowOptions{Path: "/menu"})
+	if receive(t, menuCommands) != "ready" || !performSettings(w.Handle()) {
+		t.Fatal("application menu did not handle Command-comma")
+	}
+	if got := receive(t, menuCommands); got != "settings" {
+		t.Fatalf("application menu dispatched %q", got)
+	}
 }
 
 func TestFileMenuCloseCommands(t *testing.T) {

@@ -97,6 +97,10 @@ type Options struct {
 	// element.
 	TitleBar TitleBarOptions
 
+	// AppMenu prepends commands such as Settings to the macOS application
+	// menu, above Hide. Items use the same events and shortcuts as FileMenu.
+	AppMenu []MenuItem
+
 	// FileMenu adds application commands to the native File menu. Selecting
 	// one dispatches a "shell:command" CustomEvent on window whose detail is
 	// the item's Command. Key is a macOS key equivalent with Command implied.

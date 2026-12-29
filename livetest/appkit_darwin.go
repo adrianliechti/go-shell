@@ -34,6 +34,26 @@ static void userClose(uintptr_t handle) {
     });
 }
 
+static bool performSettings(uintptr_t handle) {
+    __block bool handled = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        [window makeKeyAndOrderFront:nil];
+        NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
+        [menu update];
+        NSInteger i = [menu indexOfItemWithTitle:@"Settings…"];
+        if (i < 0 || i + 3 >= menu.numberOfItems ||
+            [menu itemAtIndex:i + 1].enabled ||
+            ![menu itemAtIndex:i + 2].isSeparatorItem ||
+            [menu itemAtIndex:i + 3].action != @selector(hide:)) return;
+        NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+            modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:window.windowNumber
+            context:nil characters:@"," charactersIgnoringModifiers:@"," isARepeat:NO keyCode:43];
+        handled = [NSApp.mainMenu performKeyEquivalent:event];
+    });
+    return handled;
+}
+
 static bool performFileClose(uintptr_t handle) {
     __block bool found = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -224,6 +244,7 @@ func postNotifications() { C.postNotifications() }
 
 func userClose(handle uintptr)             { C.userClose(C.uintptr_t(handle)) }
 func performFileClose(handle uintptr) bool { return bool(C.performFileClose(C.uintptr_t(handle))) }
+func performSettings(handle uintptr) bool  { return bool(C.performSettings(C.uintptr_t(handle))) }
 
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
 

@@ -6,7 +6,7 @@
 
 // The strings and icon bytes are borrowed for the duration of the call.
 typedef struct {
-    const char *url, *title, *environment, *fileMenu;
+    const char *url, *title, *environment, *appMenu, *fileMenu;
     bool debug, hidden, zoomCommands, closeCommands, microphone;
     int titleBarHeight;
     uintptr_t shutdownContext, openContext;

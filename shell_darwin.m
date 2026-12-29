@@ -683,10 +683,21 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
     }
 }
 
+- (BOOL)commandEnabled:(NSString *)command forWindow:(ShellWindow *)window {
+    NSNumber *enabled = window.commandStates[command] ?: self.commandDefaults[command];
+    return window != nil && !window.external && enabled.boolValue;
+}
+
+// Leave the application menu's built-in Hide and Quit actions under AppKit's
+// automatic validation while honoring the page's state for custom items.
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return item.action != @selector(shellPerformCommand:) ||
+        [self commandEnabled:item.representedObject forWindow:self.activeWindow];
+}
+
 - (void)showCommandStatesOf:(ShellWindow *)window {
     [self.commandItems enumerateKeysAndObjectsUsingBlock:^(NSString *command, NSMenuItem *item, BOOL *stop) {
-        NSNumber *enabled = window.commandStates[command] ?: self.commandDefaults[command];
-        item.enabled = window != nil && !window.external && enabled.boolValue;
+        item.enabled = [self commandEnabled:command forWindow:window];
     }];
 }
 
@@ -1121,10 +1132,32 @@ static NSMenuItem *CommandMenuItem(ShellApp *app, NSDictionary *definition) {
     return item;
 }
 
-static void BuildMenu(ShellApp *app, NSArray *customFileItems, BOOL closeCommands) {
+static void AddCommands(ShellApp *app, NSMenu *menu, NSArray *definitions) {
+    for (id value in definitions) {
+        if (![value isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSDictionary *definition = value;
+        if ([definition[@"separator"] boolValue]) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+        NSMenuItem *item = CommandMenuItem(app, definition);
+        if (item != nil) {
+            if (menu.autoenablesItems) item.target = app;
+            [menu addItem:item];
+        }
+    }
+}
+
+static void BuildMenu(ShellApp *app, NSArray *customAppItems, NSArray *customFileItems, BOOL closeCommands) {
     NSString *appName = [NSProcessInfo processInfo].processName;
 
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:appName];
+    AddCommands(app, appMenu, customAppItems);
+    if (appMenu.numberOfItems && !appMenu.itemArray.lastObject.isSeparatorItem) {
+        [appMenu addItem:[NSMenuItem separatorItem]];
+    }
     [appMenu addItem:MenuItem([@"Hide " stringByAppendingString:appName], @selector(hide:), @"h", 0)];
     [appMenu addItem:MenuItem(@"Hide Others", @selector(hideOtherApplications:), @"h", NSEventModifierFlagCommand | NSEventModifierFlagOption)];
     [appMenu addItem:MenuItem(@"Show All", @selector(unhideAllApplications:), @"", 0)];
@@ -1136,20 +1169,7 @@ static void BuildMenu(ShellApp *app, NSArray *customFileItems, BOOL closeCommand
     // validation would otherwise re-enable every item whose target implements
     // shellPerformCommand:, overriding both Disabled and browser state updates.
     fileMenu.autoenablesItems = NO;
-    for (id value in customFileItems) {
-        if (![value isKindOfClass:[NSDictionary class]]) {
-            continue;
-        }
-        NSDictionary *definition = value;
-        if ([definition[@"separator"] boolValue]) {
-            [fileMenu addItem:[NSMenuItem separatorItem]];
-            continue;
-        }
-        NSMenuItem *item = CommandMenuItem(app, definition);
-        if (item != nil) {
-            [fileMenu addItem:item];
-        }
-    }
+    AddCommands(app, fileMenu, customFileItems);
     if (closeCommands) {
         // AppKit inserts an Option-only Close All next to performClose:.
         // Forward that action so the two commands always appear separately.
@@ -1400,7 +1420,7 @@ bool ShellRun(const ShellAppOptions *o) {
 
         gApp = app;
         NSApp.delegate = app;
-        BuildMenu(app, MenuDefinitions(o->fileMenu), o->closeCommands);
+        BuildMenu(app, MenuDefinitions(o->appMenu), MenuDefinitions(o->fileMenu), o->closeCommands);
 
         // Start loading the visible page before the hidden tray web view.
         bool ok = o->hidden || shellOpenAppWindow(true);

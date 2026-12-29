@@ -426,8 +426,10 @@ window.addEventListener("shell:titlebar-change", ({ detail }) => {
 The CSS properties and data attributes mirror this object for layouts that do
 not need JavaScript.
 
-`FileMenu` prepends application commands to the native File menu. A selection
-dispatches a `shell:command` event in the page:
+On macOS, `AppMenu` puts commands above **Hide** in the application menu.
+For example, `AppMenu: []shell.MenuItem{{Title: "Settings…", Command: "settings", Key: ","}}`
+adds **Settings…** with ⌘,. `FileMenu` prepends commands to the native File
+menu. Both menus dispatch a `shell:command` event in the active page.
 
 ```js
 window.addEventListener("shell:command", (event) => {

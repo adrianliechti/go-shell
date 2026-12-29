@@ -67,14 +67,19 @@ func run(opts Options) error {
 	defer func() { darwinApp = nil }()
 	defer darwinApp.hotkeys.close()
 
-	menu, err := json.Marshal(opts.FileMenu)
+	appMenu, err := json.Marshal(opts.AppMenu)
+	if err != nil {
+		return err
+	}
+	fileMenu, err := json.Marshal(opts.FileMenu)
 	if err != nil {
 		return err
 	}
 	var str cStrings
 	defer str.free()
 	config := C.ShellAppOptions{
-		url: str.add(opts.URL), title: str.add(opts.Title), fileMenu: str.add(string(menu)),
+		url: str.add(opts.URL), title: str.add(opts.Title),
+		appMenu: str.add(string(appMenu)), fileMenu: str.add(string(fileMenu)),
 		environment:    str.add(shellEnvironmentScript("macos", opts.TitleBar.Overlay)),
 		titleBarHeight: C.int(opts.TitleBar.Height),
 		debug:          C.bool(opts.Debug), hidden: C.bool(opts.Hidden),
