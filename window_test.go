@@ -7,6 +7,38 @@ import (
 	"time"
 )
 
+func TestInitialWindowHideOnClose(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		opts := Options{HideOnClose: hide}
+		first, err := initialWindow(opts).prepare(opts)
+		if err != nil || first.HideOnClose != hide {
+			t.Fatalf("initial HideOnClose = %t, %v, want %t", first.HideOnClose, err, hide)
+		}
+		other, err := new(windowHooks).prepare(opts)
+		if err != nil || other.HideOnClose {
+			t.Fatalf("additional HideOnClose = %t, %v", other.HideOnClose, err)
+		}
+	}
+}
+
+func TestInitialWindowCreated(t *testing.T) {
+	var seen []uintptr
+	opts := Options{OnWindowCreated: func(handle uintptr) {
+		seen = append(seen, handle)
+	}}
+	initial := initialWindow(opts)
+	initial.created(42)
+	initial.created(43)
+	other := new(windowHooks)
+	if _, err := other.prepare(opts); err != nil {
+		t.Fatal(err)
+	}
+	other.created(44)
+	if len(seen) != 1 || seen[0] != 42 {
+		t.Fatalf("initial callback received %v", seen)
+	}
+}
+
 func TestCallbacksRunInOrderOffTheCallersGoroutine(t *testing.T) {
 	var c callbacks
 	var mu sync.Mutex

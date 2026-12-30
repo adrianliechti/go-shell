@@ -50,6 +50,13 @@ type Options struct {
 	// NewWindow.
 	Renderer *Renderer
 
+	// OnWindowCreated runs on the UI thread once for the initial window,
+	// after its web view is attached and before the first navigation. The
+	// borrowed handle is an NSWindow pointer or HWND, as in Window.Handle.
+	// Use it for brief native setup. Do not destroy the window or call
+	// blocking shell functions here. Hidden has no initial window.
+	OnWindowCreated func(handle uintptr)
+
 	// OnOpenURLs receives HTTP, HTTPS and local HTML file URLs opened by
 	// the OS, including at launch. An empty slice asks for a window. The
 	// shell raises a non-auxiliary window and uses its OnOpenURLs callback
@@ -61,6 +68,12 @@ type Options struct {
 	// OnClose runs on its own goroutine when the initial window closes,
 	// even if other windows keep the app running.
 	OnClose func()
+
+	// HideOnClose keeps the initial window alive when the user closes it.
+	// ShowWindow or reopening from the macOS Dock restores the same page.
+	// Provide a way to show the window on Windows, such as a tray action.
+	// Additional windows have their own WindowOptions.HideOnClose.
+	HideOnClose bool
 
 	// OnShutdown runs once when the user closes the last window or quits the
 	// app, before Run returns. On macOS the native event loop remains
@@ -228,7 +241,7 @@ func Run(opts Options) error {
 		return errors.New("shell: Hidden requires Tray")
 	}
 
-	if !desktopSupported && (opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
+	if !desktopSupported && (opts.HideOnClose || opts.OnWindowCreated != nil || opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
 		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "") {
 		return errors.ErrUnsupported
 	}

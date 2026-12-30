@@ -8,7 +8,7 @@ void ShellConfigureTitleBar(NSWindow *window, WKWebView *webView, NSInteger heig
 void ShellPublishTitleBarMetrics(NSWindow *window, WKWebView *webView, NSInteger requestedHeight);
 
 extern void *ShellTitleContext;
-extern void shellAttachRenderer(uintptr_t ctx, void *webView);
+extern void shellAttachWindow(uintptr_t ctx, uintptr_t window, void *webView);
 extern void shellFocusChanged(uintptr_t ctx, bool focused);
 
 @class ShellWindow;

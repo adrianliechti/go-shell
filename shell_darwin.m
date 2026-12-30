@@ -561,11 +561,15 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
     return YES;
 }
 
-// Opening the app again (Finder, Spotlight, the Dock) while only its tray is
-// left brings back a window.
+// Reopening from Finder, Spotlight or the Dock restores a hidden main window.
+// A tray app can also reopen after its last window was destroyed.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
-    if (self.statusItem != nil && !visible && !self.shutdownStarted) {
-        if (![self raiseMainWindow]) shellOpenAppWindow(false);
+    if (self.shutdownStarted) return YES;
+    ShellWindow *front = [self ordinaryWindowForLinks:YES];
+    if ((front.hideOnClose && !front.window.visible && !front.window.miniaturized) ||
+        (self.statusItem && !visible)) {
+        if (front) [front present:YES];
+        else shellOpenAppWindow(false);
         return NO;
     }
     return YES;

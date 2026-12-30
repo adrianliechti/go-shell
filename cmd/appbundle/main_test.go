@@ -8,7 +8,7 @@ import (
 )
 
 func TestIconMetadata(t *testing.T) {
-	data := plist("Example", "com.example.app", "1", "26.0", "", "", false)
+	data := plist("Example", "com.example.app", "1", "26.0", "", "", "", false)
 	if !bytes.Contains(data, []byte("<key>CFBundleIconName</key>\n        <string>AppIcon</string>")) {
 		t.Error("missing AppIcon name")
 	}
@@ -29,9 +29,9 @@ func TestSupportedMinos(t *testing.T) {
 }
 
 func TestPlistMetadataRoundTrip(t *testing.T) {
-	for _, optional := range []struct{ copyright, microphone string }{
+	for _, optional := range []struct{ copyright, microphone, camera string }{
 		{},
-		{`© A & B <company> "2026"`, `Dictate <prompts> & "notes"`},
+		{`© A & B <company> "2026"`, `Dictate <prompts> & "notes"`, `Show <video> & "calls"`},
 	} {
 		copyright, microphone := optional.copyright, optional.microphone
 		t.Run(copyright, func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestPlistMetadataRoundTrip(t *testing.T) {
 					} `xml:",any"`
 				} `xml:"dict"`
 			}
-			if err := xml.Unmarshal(plist(name, id, version, minos, copyright, microphone, false), &decoded); err != nil {
+			if err := xml.Unmarshal(plist(name, id, version, minos, copyright, microphone, optional.camera, false), &decoded); err != nil {
 				t.Fatalf("invalid plist XML: %v", err)
 			}
 			values := make(map[string]string)
@@ -75,6 +75,10 @@ func TestPlistMetadataRoundTrip(t *testing.T) {
 			if got != copyright || present != (copyright != "") {
 				t.Errorf("copyright = %q (present %t), want %q", got, present, copyright)
 			}
+			got, present = values["NSCameraUsageDescription"]
+			if got != optional.camera || present != (optional.camera != "") {
+				t.Errorf("camera = %q (present %t), want %q", got, present, optional.camera)
+			}
 			got, present = values["NSMicrophoneUsageDescription"]
 			if got != microphone || present != (microphone != "") {
 				t.Errorf("microphone = %q (present %t), want %q", got, present, microphone)
@@ -85,7 +89,7 @@ func TestPlistMetadataRoundTrip(t *testing.T) {
 
 func TestBrowserMetadata(t *testing.T) {
 	for _, browser := range []bool{false, true} {
-		data := plist("My Browser", "com.example.browser", "1", "26.0", "© A & B", "Dictate", browser)
+		data := plist("My Browser", "com.example.browser", "1", "26.0", "© A & B", "Dictate", "", browser)
 		var doc struct {
 			Lists []struct {
 				Dicts []struct {

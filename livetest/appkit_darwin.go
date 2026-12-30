@@ -34,6 +34,24 @@ static void userClose(uintptr_t handle) {
     });
 }
 
+// Give the fixture its own registry with no tray. The test process keeps
+// its tray, and the nonactivating window never takes focus from the user.
+static bool reopenWithoutTray(uintptr_t handle) {
+    __block bool handled = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *window = (__bridge NSWindow *)(void *)handle;
+        ShellWindow *owner = (ShellWindow *)window.delegate;
+        ShellApp *app = [ShellApp new];
+        app.windows = [NSMutableArray arrayWithObject:owner];
+        BOOL floating = owner.floating;
+        owner.floating = NO;
+        window.alphaValue = 0;
+        handled = ![app applicationShouldHandleReopen:NSApp hasVisibleWindows:NO];
+        owner.floating = floating;
+    });
+    return handled;
+}
+
 static bool performSettings(uintptr_t handle) {
     __block bool handled = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -242,9 +260,10 @@ func dragged(file bool) string {
 
 func postNotifications() { C.postNotifications() }
 
-func userClose(handle uintptr)             { C.userClose(C.uintptr_t(handle)) }
-func performFileClose(handle uintptr) bool { return bool(C.performFileClose(C.uintptr_t(handle))) }
-func performSettings(handle uintptr) bool  { return bool(C.performSettings(C.uintptr_t(handle))) }
+func userClose(handle uintptr)              { C.userClose(C.uintptr_t(handle)) }
+func reopenWithoutTray(handle uintptr) bool { return bool(C.reopenWithoutTray(C.uintptr_t(handle))) }
+func performFileClose(handle uintptr) bool  { return bool(C.performFileClose(C.uintptr_t(handle))) }
+func performSettings(handle uintptr) bool   { return bool(C.performSettings(C.uintptr_t(handle))) }
 
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
 

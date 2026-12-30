@@ -310,6 +310,29 @@ func TestFileMenuCloseCommands(t *testing.T) {
 	}
 }
 
+func TestDockRestoresHiddenWindowWithoutTray(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		w := create(t, shell.WindowOptions{
+			Hidden: true, HideOnClose: hide, NoActivate: true, SkipTaskbar: true,
+			NoSavedPlacement: true, Width: 100, Height: 100,
+		})
+		handle := w.Handle()
+		if reopenWithoutTray(handle) != hide || w.Visible() != hide {
+			t.Fatalf("Dock reopen with HideOnClose=%t, visible=%t", hide, w.Visible())
+		}
+		if !hide {
+			continue
+		}
+		userClose(handle)
+		if w.Visible() || w.Handle() != handle {
+			t.Fatal("user close did not keep the original window hidden")
+		}
+		if !reopenWithoutTray(handle) || !w.Visible() || w.Handle() != handle {
+			t.Fatal("Dock reopen did not restore the original window")
+		}
+	}
+}
+
 func TestUserCloseHidesAndProgrammaticCloseDestroys(t *testing.T) {
 	w := create(t, shell.WindowOptions{HideOnClose: true, Width: 360, Height: 220, NoSavedPlacement: true, NoActivate: true})
 	userClose(w.Handle())

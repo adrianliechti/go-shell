@@ -18,6 +18,10 @@ type WindowOptions struct {
 	// open window at a time.
 	Renderer *Renderer
 
+	// OnWindowCreated is the native setup callback for this window, as
+	// Options.OnWindowCreated is for the initial one.
+	OnWindowCreated func(handle uintptr)
+
 	// OnOpenURLs overrides Options.OnOpenURLs when this window is chosen
 	// to open a link. Set Options.OnOpenURLs to enable link delivery.
 	OnOpenURLs func(urls []string)
@@ -128,7 +132,7 @@ type WindowOptions struct {
 }
 
 // windowHooks holds the options and callback state for one native window.
-// Only NewWindow supplies a handle.
+// Only NewWindow returns a *Window to the caller.
 type windowHooks struct {
 	WindowOptions
 	window  *Window
@@ -138,7 +142,17 @@ type windowHooks struct {
 }
 
 func initialWindow(opts Options) *windowHooks {
-	return &windowHooks{WindowOptions: WindowOptions{Renderer: opts.Renderer, OnClose: opts.OnClose}}
+	return &windowHooks{WindowOptions: WindowOptions{
+		Renderer: opts.Renderer, OnWindowCreated: opts.OnWindowCreated, OnClose: opts.OnClose,
+		HideOnClose: opts.HideOnClose,
+	}}
+}
+
+func (w *windowHooks) created(handle uintptr) {
+	if created := w.OnWindowCreated; created != nil {
+		w.OnWindowCreated = nil
+		created(handle)
+	}
 }
 
 // prepare runs once on the UI thread after building the address.

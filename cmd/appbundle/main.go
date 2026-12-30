@@ -43,6 +43,7 @@ func main() {
 	company := flag.String("company", "", "company name shown by Windows")
 	copyright := flag.String("copyright", "", "human-readable copyright shown by macOS")
 	microphone := flag.String("microphone", "", "reason shown when the app first uses the microphone; required on macOS for Options.Microphone")
+	camera := flag.String("camera", "", "macOS usage description for apps with native camera capture")
 	browser := flag.Bool("browser", false, "declare the macOS app as a web browser (use shell.RunBrowser on Windows)")
 	icon := flag.String("icon", "", "app icon png, ideally 1024x1024 (default <package>/appicon.png)")
 	out := flag.String("out", "", "output directory (default <package>/build/bin)")
@@ -85,7 +86,7 @@ func main() {
 			log.Fatalf("-minos %s: go-shell apps require macOS 26.0 or later", *minos)
 		}
 
-		bundleDarwin(*name, *id, *pkg, *version, *copyright, *microphone, *out, *arch, *minos, img, *browser)
+		bundleDarwin(*name, *id, *pkg, *version, *copyright, *microphone, *camera, *out, *arch, *minos, img, *browser)
 
 	case "windows":
 		if *arch == "" {
@@ -99,7 +100,7 @@ func main() {
 	}
 }
 
-func bundleDarwin(name, id, pkg, version, copyright, microphone, out, arch, minos string, icon image.Image, browser bool) {
+func bundleDarwin(name, id, pkg, version, copyright, microphone, camera, out, arch, minos string, icon image.Image, browser bool) {
 	app := filepath.Join(out, name+".app")
 	contents := filepath.Join(app, "Contents")
 
@@ -134,7 +135,7 @@ func bundleDarwin(name, id, pkg, version, copyright, microphone, out, arch, mino
 	}
 	runEnv(buildEnv, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", filepath.Join(contents, "MacOS", name), pkgPath(pkg))
 
-	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), plist(name, id, version, minos, copyright, microphone, browser), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), plist(name, id, version, minos, copyright, microphone, camera, browser), 0o644); err != nil {
 		log.Fatal(err)
 	}
 
@@ -201,7 +202,7 @@ func buildWindows(name, pkg, description, company, out, arch string, icon image.
 	log.Printf("built %s", exe)
 }
 
-func plist(name, id, version, minos, copyright, microphone string, browser bool) []byte {
+func plist(name, id, version, minos, copyright, microphone, camera string, browser bool) []byte {
 	optional := ""
 
 	if copyright != "" {
@@ -214,6 +215,12 @@ func plist(name, id, version, minos, copyright, microphone string, browser bool)
 		optional += fmt.Sprintf(`        <key>NSMicrophoneUsageDescription</key>
         <string>%s</string>
 `, xmlText(microphone))
+	}
+
+	if camera != "" {
+		optional += fmt.Sprintf(`        <key>NSCameraUsageDescription</key>
+        <string>%s</string>
+`, xmlText(camera))
 	}
 
 	if browser {

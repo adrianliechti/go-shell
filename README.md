@@ -199,6 +199,18 @@ Each window can have its own `Renderer`, attached before navigation. Use
 `OnClose` to release per-window resources. A window can add `Microphone`
 permission to the app's defaults.
 
+For native setup, `Options.OnWindowCreated` receives the initial window's
+borrowed NSWindow pointer or HWND as a `uintptr`. Set
+`WindowOptions.OnWindowCreated` separately on additional windows. The
+callback runs on the UI thread after the web view is attached and before
+navigation. Return promptly, leave the window alive and start a goroutine
+for any blocking shell calls.
+
+Set `Options.HideOnClose` to keep the initial window and its page alive
+when the user closes it. On macOS the Dock restores that window. On Windows
+provide a way back, such as a tray action that calls `ShowWindow(nil)`.
+Quitting the app still closes all windows.
+
 - `Show`, `ShowInactive`, `Hide` and `Visible` control or inspect visibility.
   `OnFocusChange` reports keyboard focus. `HideOnClose` keeps the page alive
   when the user closes the window. Call `Show` to bring it back.
@@ -713,6 +725,8 @@ go tool appbundle -name App -id com.example.app -description "..." -company "...
   `compression_tool` and works with the Xcode command line tools alone.
 - `-microphone "reason"` adds the macOS microphone usage description an app
   needs before it sets `Options.Microphone`; without it macOS denies capture.
+- `-camera "reason"` adds the macOS usage description for native camera
+  capture. The shell's web view still denies camera permission.
 - On Windows (or with `-os windows`) it builds `App.exe` (windowsgui): a
   resource object — icon (`RT_GROUP_ICON` `#1`, used by the window),
   per-monitor-v2 DPI manifest, version info — is generated next to the main

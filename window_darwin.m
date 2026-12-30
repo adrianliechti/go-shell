@@ -150,7 +150,7 @@ uintptr_t ShellOpenWindow(const ShellWindowOptions *o) {
     [app.windows addObject:controller];
 
     window.contentView = webView;
-    if (o->hooks) shellAttachRenderer(o->hooks, (__bridge void *)webView);
+    if (o->hooks) shellAttachWindow(o->hooks, (uintptr_t)(__bridge void *)window, (__bridge void *)webView);
     // The first load can synchronously start WebKit's network process.
     // Order the fully configured window in before that work.
     if (!o->hidden) [controller present:!o->noActivate];

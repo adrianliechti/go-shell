@@ -83,6 +83,16 @@ func TestNewWindowRendererOwnership(t *testing.T) {
 	create(t, opts)
 }
 
+func TestWindowCreated(t *testing.T) {
+	var handles []uintptr
+	w := create(t, shell.WindowOptions{Hidden: true, OnWindowCreated: func(handle uintptr) {
+		handles = append(handles, handle)
+	}})
+	if len(handles) != 1 || handles[0] == 0 || handles[0] != w.Handle() {
+		t.Fatalf("setup handles = %v, window = %v", handles, w.Handle())
+	}
+}
+
 func TestConcurrentWindowClose(t *testing.T) {
 	w := create(t, shell.WindowOptions{Hidden: true})
 	var group sync.WaitGroup

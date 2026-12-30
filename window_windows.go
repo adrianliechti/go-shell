@@ -288,6 +288,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		sw.setWebViewVisible(false)
 	}
 
+	hooks.created(hwnd)
 	sw.startRevealTimer()
 	if sw.external != nil {
 		err = sw.showStatus(pageStatus{heading: cmp.Or(spec.Loading, "Loading")})
