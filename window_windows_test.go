@@ -1,6 +1,40 @@
 package shell
 
-import "testing"
+import (
+	"testing"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestPresentResyncsWebViewWithoutSizeChange(t *testing.T) {
+	a := startWebViewTestApp(t)
+	sw, err := a.newHost(windowSpec{WindowOptions: WindowOptions{Title: "test", Width: 320, Height: 240}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sw.close()
+	sw.cloak()
+	sw.present(false)
+
+	// An already visible host won't get another WM_SHOWWINDOW or WM_SIZE.
+	// Its controller still needs to be brought up to date by Show.
+	var sized, visible bool
+	vtbl := testControllerVtbl
+	vtbl[controllerPutBounds] = windows.NewCallback(func(_, _ uintptr) uintptr {
+		sized = true
+		return sOK
+	})
+	vtbl[controllerPutIsVisible] = windows.NewCallback(func(_, value uintptr) uintptr {
+		visible = value != 0
+		return sOK
+	})
+	sw.controller = &comObject{vtbl: &vtbl}
+	defer func() { sw.controller = nil }()
+	sw.present(false)
+	if !sized || !visible {
+		t.Fatalf("present: bounds updated = %v, visible = %v", sized, visible)
+	}
+}
 
 func TestWindowsBackground(t *testing.T) {
 	sw := shellWindow{background: windowBackground(0xff123456)}

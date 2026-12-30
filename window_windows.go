@@ -411,6 +411,16 @@ func (sw *shellWindow) present(activate bool) {
 		procShowWindow.Call(sw.hwnd, swRestore)
 	}
 
+	// WM_SHOWWINDOW precedes the visibility change, and showing a host at
+	// the same size need not send WM_SIZE. Sync the controller again once
+	// the host is on screen, including when it was already visible.
+	if sw.controller != nil && !sw.closed && !isIconic(sw.hwnd) {
+		if visible, _, _ := procIsWindowVisible.Call(sw.hwnd); visible != 0 {
+			sw.resizeWebView()
+			sw.setWebViewVisible(true)
+		}
+	}
+
 	if activate {
 		procSetForegroundWindow.Call(sw.hwnd)
 		sw.app.active = sw
