@@ -93,6 +93,23 @@ static bool performFileClose(uintptr_t handle) {
     return found;
 }
 
+// Items with a symbol of the application ask macOS 27 to show it.
+static bool menuItemHasIcon(const char *menu, const char *title, bool asks) {
+    __block bool found = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSMenuItem *item in NSApp.mainMenu.itemArray) {
+            if ([item.submenu.title isEqual:@(menu)]) {
+                NSMenuItem *command = [item.submenu itemWithTitle:@(title)];
+                found = command.image != nil;
+                if (found && [command respondsToSelector:NSSelectorFromString(@"preferredImageVisibility")]) {
+                    found = [[command valueForKey:@"preferredImageVisibility"] integerValue] == (asks ? 1 : 0);
+                }
+            }
+        }
+    });
+    return found;
+}
+
 static bool checkPanel(uintptr_t handle) {
     __block bool ok = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -264,6 +281,13 @@ func userClose(handle uintptr)              { C.userClose(C.uintptr_t(handle)) }
 func reopenWithoutTray(handle uintptr) bool { return bool(C.reopenWithoutTray(C.uintptr_t(handle))) }
 func performFileClose(handle uintptr) bool  { return bool(C.performFileClose(C.uintptr_t(handle))) }
 func performSettings(handle uintptr) bool   { return bool(C.performSettings(C.uintptr_t(handle))) }
+
+func menuItemHasIcon(menu, title string, asks bool) bool {
+	m, t := C.CString(menu), C.CString(title)
+	defer C.free(unsafe.Pointer(m))
+	defer C.free(unsafe.Pointer(t))
+	return bool(C.menuItemHasIcon(m, t, C.bool(asks)))
+}
 
 func checkPanel(handle uintptr) bool { return bool(C.checkPanel(C.uintptr_t(handle))) }
 

@@ -146,7 +146,7 @@ func main() {
 		MinHeight: 360,
 
 		FileMenu: []shell.MenuItem{
-			{Title: "New Window", Command: "new-window", Key: "n", Shift: true},
+			{Title: "New Window", Command: "new-window", Symbol: "macwindow.badge.plus", Key: "n", Shift: true},
 		},
 
 		Debug: os.Getenv("SHELL_DEBUG") != "",

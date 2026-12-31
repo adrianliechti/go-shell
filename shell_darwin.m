@@ -1106,6 +1106,28 @@ static NSMenuItem *MenuItem(NSString *title, SEL action, NSString *key, NSEventM
     return item;
 }
 
+// SetSymbol gives an item the icon that the application wants for it. macOS 27
+// hides the images of menus unless an item asks for its own. The property is
+// set by its name, for SDKs that do not have it yet.
+static void SetSymbol(NSMenuItem *item, id name) {
+    if (![name isKindOfClass:[NSString class]] || ![name length]) {
+        return;
+    }
+    item.image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    if ([item respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")]) {
+        [item setValue:@1 forKey:@"preferredImageVisibility"]; // NSMenuItemImageVisibilityVisible
+    }
+}
+
+// ShellMenuItem is a command of the shell itself, with an icon. AppKit only
+// gives one to the items with an action that it knows. As with those, the
+// system decides whether it shows.
+static NSMenuItem *ShellMenuItem(NSString *title, SEL action, NSString *key, NSEventModifierFlags modifiers, NSString *symbol) {
+    NSMenuItem *item = MenuItem(title, action, key, modifiers);
+    item.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+    return item;
+}
+
 // A minimal but complete menu bar: without an Edit menu, Cmd+C/V/X and
 // friends do not reach the WKWebView at all.
 static NSMenuItem *CommandMenuItem(ShellApp *app, NSDictionary *definition) {
@@ -1119,6 +1141,7 @@ static NSMenuItem *CommandMenuItem(ShellApp *app, NSDictionary *definition) {
     NSMenuItem *item = MenuItem(title, @selector(shellPerformCommand:), key, 0);
     item.representedObject = command;
     item.enabled = ![definition[@"disabled"] boolValue];
+    SetSymbol(item, definition[@"symbol"]);
     app.commandItems[command] = item;
     app.commandDefaults[command] = @(item.enabled);
 
@@ -1177,11 +1200,11 @@ static void BuildMenu(ShellApp *app, NSArray *customAppItems, NSArray *customFil
     if (closeCommands) {
         // AppKit inserts an Option-only Close All next to performClose:.
         // Forward that action so the two commands always appear separately.
-        NSMenuItem *close = MenuItem(@"Close Window", @selector(shellCloseWindow:), @"W", 0);
+        NSMenuItem *close = ShellMenuItem(@"Close Window", @selector(shellCloseWindow:), @"W", 0, @"xmark");
         close.target = app;
         [fileMenu addItem:close];
-        NSMenuItem *closeAll = MenuItem(@"Close All", @selector(shellCloseAll:), @"w",
-            NSEventModifierFlagCommand | NSEventModifierFlagOption);
+        NSMenuItem *closeAll = ShellMenuItem(@"Close All", @selector(shellCloseAll:), @"w",
+            NSEventModifierFlagCommand | NSEventModifierFlagOption, @"xmark.rectangle");
         closeAll.target = app;
         [fileMenu addItem:closeAll];
     } else {
@@ -1198,11 +1221,11 @@ static void BuildMenu(ShellApp *app, NSArray *customAppItems, NSArray *customFil
     [editMenu addItem:MenuItem(@"Select All", @selector(selectAll:), @"a", 0)];
 
     NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
-    [viewMenu addItem:MenuItem(@"Reload", @selector(shellReload:), @"r", 0)];
+    [viewMenu addItem:ShellMenuItem(@"Reload", @selector(shellReload:), @"r", 0, @"arrow.clockwise")];
     [viewMenu addItem:[NSMenuItem separatorItem]];
-    [viewMenu addItem:MenuItem(@"Actual Size", @selector(shellActualSize:), @"0", 0)];
-    [viewMenu addItem:MenuItem(@"Zoom In", @selector(shellZoomIn:), @"+", 0)];
-    [viewMenu addItem:MenuItem(@"Zoom Out", @selector(shellZoomOut:), @"-", 0)];
+    [viewMenu addItem:ShellMenuItem(@"Actual Size", @selector(shellActualSize:), @"0", 0, @"1.magnifyingglass")];
+    [viewMenu addItem:ShellMenuItem(@"Zoom In", @selector(shellZoomIn:), @"+", 0, @"plus.magnifyingglass")];
+    [viewMenu addItem:ShellMenuItem(@"Zoom Out", @selector(shellZoomOut:), @"-", 0, @"minus.magnifyingglass")];
     [viewMenu addItem:[NSMenuItem separatorItem]];
     [viewMenu addItem:MenuItem(@"Enter Full Screen", @selector(toggleFullScreen:), @"f", NSEventModifierFlagCommand | NSEventModifierFlagControl)];
 
@@ -1333,6 +1356,7 @@ static NSMenu *PopupMenu(NSArray *definitions, id target, SEL action) {
         item.target = target;
         item.representedObject = command;
         item.enabled = ![definition[@"disabled"] boolValue];
+        SetSymbol(item, definition[@"symbol"]);
         [menu addItem:item];
     }
 

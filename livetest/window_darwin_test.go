@@ -86,7 +86,8 @@ func TestMain(m *testing.M) {
 			{Title: "Disabled", Command: "disabled", Disabled: true},
 		},
 		FileMenu: []shell.MenuItem{
-			{Title: "New Window", Command: "new-window", Key: "n"},
+			{Title: "New Window", Command: "new-window", Symbol: "macwindow.badge.plus", Key: "n"},
+			{Title: "Without Icon", Command: "without-icon", Symbol: "no.such.symbol"},
 			{Separator: true},
 		},
 		CloseCommands: true,
@@ -287,6 +288,23 @@ func TestAppMenu(t *testing.T) {
 	}
 	if got := receive(t, menuCommands); got != "settings" {
 		t.Fatalf("application menu dispatched %q", got)
+	}
+}
+
+func TestMenuIcons(t *testing.T) {
+	if !menuItemHasIcon("File", "New Window", true) {
+		t.Error("an item with a symbol does not show an icon")
+	}
+	for _, item := range [][2]string{
+		{"File", "Close Window"}, {"File", "Close All"},
+		{"View", "Reload"}, {"View", "Actual Size"}, {"View", "Zoom In"}, {"View", "Zoom Out"},
+	} {
+		if !menuItemHasIcon(item[0], item[1], false) {
+			t.Errorf("%s › %s has no icon", item[0], item[1])
+		}
+	}
+	if menuItemHasIcon("File", "Without Icon", true) {
+		t.Error("an item without a symbol has an icon")
 	}
 }
 

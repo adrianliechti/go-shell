@@ -383,6 +383,18 @@ Windows shows a Win32 popup menu, which Windows 11 draws with rounded corners,
 in the light or dark app theme. Items show their `Title`; `Key` and its
 modifiers are ignored. Only one menu or dialog is open at a time.
 
+An item can have an icon, from the ones that come with each platform: `Symbol`
+is a name in [SF Symbols](https://developer.apple.com/sf-symbols/) on macOS and
+`Glyph` a character of [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
+on Windows. Windows 10 has Segoe MDL2 Assets instead, with most of the same
+characters. Items of `FileMenu`, `AppMenu` and `Tray.Menu` take them as well.
+macOS 27 hides most icons of menus, but shows those that an item has a `Symbol`
+for:
+
+```go
+{Title: "Copy", Command: "copy", Symbol: "document.on.document", Glyph: "\uE8C8"},
+```
+
 `TitleBar.Overlay` lets the page draw where the title bar would be, so a tab
 strip or toolbar can sit in the window chrome itself. Mark drag regions in CSS
 while leaving interactive children unmarked:

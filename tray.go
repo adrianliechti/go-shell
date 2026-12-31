@@ -51,8 +51,8 @@ type TrayOptions struct {
 
 	// Menu is a native menu that a right click on the icon opens, with
 	// OnMenuCommand receiving the chosen item's Command on a goroutine of its
-	// own, in order. Only Title, Command, Disabled and Separator count; every
-	// other item needs a Title and a Command. SetTrayMenu replaces it while the
+	// own, in order. Key and its modifiers are ignored; every item but a
+	// separator needs a Title and a Command. SetTrayMenu replaces it while the
 	// app runs.
 	Menu          []MenuItem
 	OnMenuCommand func(command string)

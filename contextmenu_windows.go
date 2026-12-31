@@ -70,7 +70,15 @@ func trackMenu(owner uintptr, items []MenuItem) string {
 		return ""
 	}
 
-	defer procDestroyMenu.Call(menu)
+	var icons []uintptr
+
+	defer func() {
+		procDestroyMenu.Call(menu)
+
+		for _, icon := range icons {
+			procDeleteObject.Call(icon)
+		}
+	}()
 
 	for i, item := range items {
 		if item.Separator {
@@ -91,6 +99,8 @@ func trackMenu(owner uintptr, items []MenuItem) string {
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+
+	icons = setMenuIcons(menu, items, pt)
 
 	// Without the owner in front the menu would stay open after a click
 	// elsewhere; the null message lets it close at once (KB135788).
