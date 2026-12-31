@@ -510,6 +510,11 @@ variable, or remove the drop target, right away.
 WebView2 ignores the path and handles `DownloadURL`, an absolute address of a
 single file, as Chromium does.
 
+For something that becomes a window where the user drops it, such as a tab, add
+an `application/x-shell-tear-off` entry with any text. On macOS, `dragend` then
+comes at once if nothing took the drag. Otherwise its image slides back to where
+it began first. Open the window with `WindowOptions.Position`.
+
 ### Local HTTP and WebSockets
 
 With `Handler`, the shell listens on `127.0.0.1` on an OS-assigned TCP port.

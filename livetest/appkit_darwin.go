@@ -225,12 +225,33 @@ static bool trayPopoverVisible(void) {
     return visible;
 }
 
+// Stands in for the session that a drag begins.
+@interface FakeSession : NSObject
+@property BOOL animatesToStartingPositionsOnCancelOrFail;
+@end
+@implementation FakeSession
+@end
+static FakeSession *dragSession;
+
 // A real session would follow the user's pointer and drop the file under it.
 static void interceptDrags(void) {
-    SEL begin = @selector(beginDraggingSessionWithItems:event:source:);
-    method_setImplementation(class_getInstanceMethod(NSView.class, begin), imp_implementationWithBlock(^id(id view, id items, id event, id source) {
-        return nil;
-    }));
+    for (NSString *begin in @[@"beginDraggingSessionWithItems:event:source:", @"beginDraggingSessionWithItems:gesture:source:"]) {
+        Method method = class_getInstanceMethod(NSView.class, NSSelectorFromString(begin));
+        if (!method) continue;
+        method_setImplementation(method, imp_implementationWithBlock(^id(id view, id items, id event, id source) {
+            dragSession = [FakeSession new];
+            dragSession.animatesToStartingPositionsOnCancelOrFail = YES;
+            return dragSession;
+        }));
+    }
+}
+
+static bool dragSlidesBack(void) {
+    __block bool slides;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        slides = dragSession.animatesToStartingPositionsOnCancelOrFail;
+    });
+    return slides;
 }
 
 static void dragMouse(uintptr_t handle, bool down, int x) {
@@ -264,6 +285,8 @@ import "C"
 import "unsafe"
 
 func interceptDrags() { C.interceptDrags() }
+
+func dragSlidesBack() bool { return bool(C.dragSlidesBack()) }
 
 func dragMouse(handle uintptr, down bool, x int) {
 	C.dragMouse(C.uintptr_t(handle), C.bool(down), C.int(x))

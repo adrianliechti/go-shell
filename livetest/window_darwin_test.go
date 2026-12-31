@@ -128,6 +128,7 @@ func TestMain(m *testing.M) {
 					addEventListener("dragstart", ({ dataTransfer }) => {
 						dataTransfer.setData("text/plain", "row");
 						if (file) dataTransfer.setData("application/x-shell-file", file);
+						if (file === "tab") dataTransfer.setData("application/x-shell-tear-off", "1");
 					}, true);
 				</script>`)
 				return
@@ -203,6 +204,7 @@ func TestDragOutFile(t *testing.T) {
 		{"/tmp/ü report.pdf", "file:///tmp/u%CC%88%20report.pdf"},
 		{"relative.pdf", ""},
 		{"", ""},
+		{"tab", ""},
 	} {
 		loaded := make(chan shell.PageEvent, 1)
 		w := create(t, shell.WindowOptions{
@@ -226,6 +228,9 @@ func TestDragOutFile(t *testing.T) {
 		}
 		if got := dragged(true); got != test.want {
 			t.Errorf("dragging %q put %q on the pasteboard, want %q", test.file, got, test.want)
+		}
+		if got, want := dragSlidesBack(), test.file != "tab"; got != want {
+			t.Errorf("dragging %q slides back: %v, want %v", test.file, got, want)
 		}
 	}
 }

@@ -42,6 +42,7 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
 // that the page named in dragstart to the drag that WebKit begins.
 @interface ShellWebView : WKWebView
 @property(copy) NSString *draggedFile;
+@property BOOL dragStays; // its image does not slide back if nothing takes it
 @end
 
 @implementation ShellWebView
@@ -61,11 +62,16 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
     });
 }
 
+- (NSDraggingSession *)prepare:(NSDraggingSession *)session {
+    if (self.dragStays) session.animatesToStartingPositionsOnCancelOrFail = NO;
+    return session;
+}
+
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
                                                event:(NSEvent *)event
                                               source:(id<NSDraggingSource>)source {
     [self addDraggedFileToSession];
-    return [super beginDraggingSessionWithItems:items event:event source:source];
+    return [self prepare:[super beginDraggingSessionWithItems:items event:event source:source]];
 }
 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
@@ -73,7 +79,7 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
                                              gesture:(NSGestureRecognizer *)gesture
                                               source:(id<NSDraggingSource>)source API_AVAILABLE(macos(27.0)) {
     [self addDraggedFileToSession];
-    return [super beginDraggingSessionWithItems:items gesture:gesture source:source];
+    return [self prepare:[super beginDraggingSessionWithItems:items gesture:gesture source:source]];
 }
 #endif
 
@@ -89,7 +95,7 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
            source:(id)source
         slideBack:(BOOL)slideBack {
     [self addDraggedFileTo:pasteboard];
-    [super dragImage:image at:point offset:offset event:event pasteboard:pasteboard source:source slideBack:slideBack];
+    [super dragImage:image at:point offset:offset event:event pasteboard:pasteboard source:source slideBack:slideBack && !self.dragStays];
 }
 #pragma clang diagnostic pop
 
@@ -111,8 +117,12 @@ ShellApp *ShellCurrentApp(void) { return gApp; }
 
     if ([message.name isEqualToString:@"shellDrag"]) {
         // Embedded frames can reach the handler too, but may not name files.
-        if (message.frameInfo.mainFrame && [message.body isKindOfClass:[NSString class]]) {
-            ((ShellWebView *)self.webView).draggedFile = message.body;
+        NSDictionary *drag = message.body;
+        if (message.frameInfo.mainFrame && [drag isKindOfClass:[NSDictionary class]]) {
+            ShellWebView *view = (ShellWebView *)self.webView;
+            id file = drag[@"file"], stays = drag[@"stays"];
+            view.draggedFile = [file isKindOfClass:[NSString class]] ? file : nil;
+            view.dragStays = [stays isKindOfClass:[NSNumber class]] && [stays boolValue];
         }
         return;
     }
@@ -749,8 +759,9 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
     }
     // Report every drag, so that the file of a canceled one is forgotten.
     NSString *dragScript = @"window.addEventListener('dragstart',(event)=>{"
-        "const path=event.defaultPrevented?'':event.dataTransfer?.getData('application/x-shell-file');"
-        "window.webkit.messageHandlers.shellDrag.postMessage(path||'');"
+        "const data=event.defaultPrevented?null:event.dataTransfer;"
+        "window.webkit.messageHandlers.shellDrag.postMessage({file:data?.getData('application/x-shell-file')||'',"
+        "stays:!!data?.types.includes('application/x-shell-tear-off')});"
     "});";
     [userContent addScriptMessageHandler:controller name:@"shellDrag"];
     [userContent addUserScript:[[WKUserScript alloc]
