@@ -16,6 +16,12 @@ const windowDragScript = `(() => {
 	const post = (shell) => window.chrome.webview.postMessage({shell});
 	post('titlebar');
 
+	window.addEventListener('shell:titlebar-background', ({ detail }) => {
+		if (typeof detail === 'string') {
+			window.chrome.webview.postMessage({shell: 'titlebar-background', color: detail});
+		}
+	});
+
 	const isDragRegion = (target) =>
 		target instanceof Element &&
 		getComputedStyle(target).getPropertyValue('--shell-window-drag').trim() === 'drag';

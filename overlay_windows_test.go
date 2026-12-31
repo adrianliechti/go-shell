@@ -4,6 +4,34 @@ package shell
 
 import "testing"
 
+func TestOverlayFollowsTitleBarBackground(t *testing.T) {
+	a := startWebViewTestApp(t)
+	sw, err := a.newHost(windowSpec{WindowOptions: WindowOptions{Width: 480, Height: 300}, overlay: true}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sw.close()
+	if err := sw.installOverlay(0xff101010); err != nil {
+		t.Fatal(err)
+	}
+	buttons := lookupFrame(sw.hwnd).controls
+	for _, tc := range []struct {
+		color      string
+		background uintptr
+		glyph      uintptr
+	}{
+		{"#e8e8e6", 0xe6e8e8, colorLightForeground},
+		{"invalid", 0xe6e8e8, colorLightForeground},
+		{"", 0xe6e8e8, colorLightForeground},
+		{"#101010", 0x101010, colorDarkForeground},
+	} {
+		sw.handleWebMessage(webMessage{Action: "titlebar-background", Color: tc.color})
+		if bg, fg, _, _ := buttons.colors(); bg != tc.background || fg != tc.glyph {
+			t.Errorf("after %q: background %#x, glyph %#x", tc.color, bg, fg)
+		}
+	}
+}
+
 func TestOverlayUsesWindowBackground(t *testing.T) {
 	for _, tc := range []struct {
 		dark              bool

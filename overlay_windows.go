@@ -251,6 +251,14 @@ func (o *overlay) setDark(dark bool) {
 	procInvalidateRect.Call(o.hwnd, 0, 1)
 }
 
+func (o *overlay) setBackground(color uint32) {
+	if o.background == color {
+		return
+	}
+	o.background = color
+	procInvalidateRect.Call(o.hwnd, 0, 1)
+}
+
 func (o *overlay) destroy() {
 	overlayMu.Lock()
 	delete(overlays, o.hwnd)

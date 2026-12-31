@@ -454,6 +454,14 @@ window.addEventListener("shell:titlebar-change", ({ detail }) => {
 The CSS properties and data attributes mirror this object for layouts that do
 not need JavaScript.
 
+On Windows the caption buttons start with the window's `BackgroundColor`.
+When the page changes theme it can update the buttons in that window with
+a `#RRGGBB` color. The shell picks a contrasting glyph color.
+
+```js
+window.dispatchEvent(new CustomEvent("shell:titlebar-background", { detail: "#e8e8e6" }));
+```
+
 On macOS, `AppMenu` puts commands above **Hide** in the application menu.
 For example, `AppMenu: []shell.MenuItem{{Title: "Settings…", Command: "settings", Key: ","}}`
 adds **Settings…** with ⌘,. `FileMenu` prepends commands to the native File

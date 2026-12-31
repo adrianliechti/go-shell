@@ -40,6 +40,7 @@ const windowCloseScript = `window.addEventListener('shell:command', ({ detail })
 type webMessage struct {
 	Action string `json:"shell"`
 	Height int    `json:"height"`
+	Color  string `json:"color"`
 }
 
 func subscribeWebMessages(core *comObject, base *url.URL, handle func(webMessage)) (func(), error) {
@@ -86,6 +87,10 @@ func (sw *shellWindow) handleWebMessage(msg webMessage) {
 		switch msg.Action {
 		case "titlebar":
 			sw.eval(titleBarPushScript(f.insets()))
+		case "titlebar-background":
+			if color, err := parseBackground(msg.Color); err == nil && color != 0 {
+				f.controls.setBackground(color)
+			}
 		case "drag":
 			beginWindowDrag(sw.hwnd, cursorPosition())
 		case "toggle-maximize":

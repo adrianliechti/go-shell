@@ -36,7 +36,7 @@ func (sw *shellWindow) installOverlay(background uint32) error {
 	if err != nil {
 		return err
 	}
-	f.controls.background = background
+	f.controls.setBackground(background)
 	sw.cleanup = append(sw.cleanup, f.destroy)
 	return nil
 }
