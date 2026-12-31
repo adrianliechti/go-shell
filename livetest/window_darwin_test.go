@@ -291,6 +291,24 @@ func TestAppMenu(t *testing.T) {
 	}
 }
 
+func TestWindowPosition(t *testing.T) {
+	front := create(t, shell.WindowOptions{Width: 500, Height: 300})
+	at := shell.Point{X: 140, Y: 130}
+	w := create(t, shell.WindowOptions{Position: &at})
+	want, err := front.Bounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.Bounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.X, want.Y = at.X, at.Y // in the size of the one in front
+	if got != want {
+		t.Fatalf("opened at %+v, want %+v", got, want)
+	}
+}
+
 func TestMenuIcons(t *testing.T) {
 	if !menuItemHasIcon("File", "New Window", true) {
 		t.Error("an item with a symbol does not show an icon")

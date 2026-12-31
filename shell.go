@@ -57,6 +57,11 @@ type Options struct {
 	// blocking shell functions here. Hidden has no initial window.
 	OnWindowCreated func(handle uintptr)
 
+	// OnWindow receives the handle of the initial window, as NewWindow
+	// returns it for further ones. It runs once, on a goroutine of its own.
+	// Hidden has no initial window.
+	OnWindow func(w *Window)
+
 	// OnOpenURLs receives HTTP, HTTPS and local HTML file URLs opened by
 	// the OS, including at launch. An empty slice asks for a window. The
 	// shell raises a non-auxiliary window and uses its OnOpenURLs callback
@@ -241,7 +246,7 @@ func Run(opts Options) error {
 		return errors.New("shell: Hidden requires Tray")
 	}
 
-	if !desktopSupported && (opts.HideOnClose || opts.OnWindowCreated != nil || opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
+	if !desktopSupported && (opts.HideOnClose || opts.OnWindowCreated != nil || opts.OnWindow != nil || opts.OnDisplaysChanged != nil || opts.OnSystemEvent != nil ||
 		opts.OnPageEvent != nil || opts.OnConsole != nil || opts.AppUserModelID != "") {
 		return errors.ErrUnsupported
 	}

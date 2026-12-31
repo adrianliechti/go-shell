@@ -93,7 +93,7 @@ static void PlaceWindow(ShellApp *app, NSWindow *window, const ShellWindowOption
     ShellWindow *front = o->floating ? nil : app.referenceWindow;
     if (!front) {
         [window center];
-        if (!o->floating && !o->noSavedPlacement) {
+        if (!o->floating && !o->noSavedPlacement && !o->positioned) {
             [window setFrameAutosaveName:[app.title stringByAppendingString:@"Window"]];
         }
     } else {
@@ -102,6 +102,7 @@ static void PlaceWindow(ShellApp *app, NSWindow *window, const ShellWindowOption
         NSPoint next = [window cascadeTopLeftFromPoint:NSMakePoint(NSMinX(frame), NSMaxY(frame))];
         [window cascadeTopLeftFromPoint:next];
     }
+    if (o->positioned) [window setFrameTopLeftPoint:NSMakePoint(o->x, ScreenTop() - o->y)];
     // Restoring or cascading may have inherited a size outside our limits.
     NSRect frame = window.frame;
     CGFloat width = MAX(window.minSize.width, MIN(window.maxSize.width, NSWidth(frame)));

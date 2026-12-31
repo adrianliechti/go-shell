@@ -58,6 +58,11 @@ type WindowOptions struct {
 	// pixels.
 	Width, Height int
 
+	// Position is where the window's top-left corner goes, in the screen
+	// coordinates of Window.Bounds, instead of next to the window in front.
+	// The window neither restores nor saves its position then.
+	Position *Point
+
 	// MinWidth and MinHeight replace Options.MinWidth and Options.MinHeight.
 	// MaxWidth and MaxHeight limit how large the window can become; a limit
 	// on one axis alone leaves the other at the system's largest window.
@@ -132,20 +137,37 @@ type WindowOptions struct {
 }
 
 // windowHooks holds the options and callback state for one native window.
-// Only NewWindow returns a *Window to the caller.
+// Only NewWindow and Options.OnWindow give a *Window to the app.
 type windowHooks struct {
 	WindowOptions
-	window  *Window
-	focused bool
-	events  callbacks
-	once    sync.Once
+	window *Window
+	// onWindow is Options.OnWindow, for the initial window alone.
+	onWindow func(*Window)
+	focused  bool
+	events   callbacks
+	once     sync.Once
 }
 
 func initialWindow(opts Options) *windowHooks {
-	return &windowHooks{WindowOptions: WindowOptions{
+	hooks := &windowHooks{WindowOptions: WindowOptions{
 		Renderer: opts.Renderer, OnWindowCreated: opts.OnWindowCreated, OnClose: opts.OnClose,
 		HideOnClose: opts.HideOnClose,
 	}}
+	if opts.OnWindow != nil {
+		hooks.window, hooks.onWindow = &Window{}, opts.OnWindow
+	}
+	return hooks
+}
+
+// attach completes the handle of the window, if anybody has or wants it.
+func (w *windowHooks) attach(native uintptr, control func(*Window) windowControl) {
+	if w.window == nil {
+		return
+	}
+	w.window.attach(native, control(w.window))
+	if w.onWindow != nil {
+		go w.onWindow(w.window)
+	}
 }
 
 func (w *windowHooks) created(handle uintptr) {

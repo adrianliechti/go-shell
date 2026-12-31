@@ -59,6 +59,9 @@ func openWindow(hooks *windowHooks, show bool) error {
 		transparent: C.bool(s.Transparent), alwaysOnTop: C.bool(s.AlwaysOnTop),
 		skipTaskbar: C.bool(s.SkipTaskbar), noActivate: C.bool(s.NoActivate),
 	}
+	if p := s.Position; p != nil {
+		options.positioned, options.x, options.y = true, C.int(p.X), C.int(p.Y)
+	}
 	if s.OnConsole != nil {
 		options.consoleScript = str.add(consoleScript)
 	}
@@ -71,9 +74,7 @@ func openWindow(hooks *windowHooks, show bool) error {
 		cgo.Handle(options.hooks).Delete()
 		return errors.New("shell: could not open window")
 	}
-	if w := hooks.window; w != nil {
-		w.attach(uintptr(handle), macControl{w})
-	}
+	hooks.attach(uintptr(handle), func(w *Window) windowControl { return macControl{w} })
 	return nil
 }
 

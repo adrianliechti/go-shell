@@ -35,6 +35,8 @@ typedef struct {
     bool auxiliary, hideOnClose, focusEvents, pageEvents;
     bool keepInWorkArea, noSavedPlacement;
     ShellInsets insets;
+    bool positioned;
+    int x, y;
     bool floating, hidden, frameless, transparent, alwaysOnTop, skipTaskbar, noActivate;
     bool external;
 } ShellWindowOptions;

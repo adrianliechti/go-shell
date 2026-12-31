@@ -39,6 +39,22 @@ func TestInitialWindowCreated(t *testing.T) {
 	}
 }
 
+func TestInitialWindowHandle(t *testing.T) {
+	if initialWindow(Options{}).window != nil {
+		t.Fatal("nobody asked for the handle")
+	}
+	seen := make(chan *Window, 2)
+	initial := initialWindow(Options{OnWindow: func(w *Window) { seen <- w }})
+	initial.attach(42, func(*Window) windowControl { return nil })
+	if w := <-seen; w != initial.window || w.native != 42 {
+		t.Fatalf("got %+v, want the initial window", w)
+	}
+	initial.closed()
+	if !initial.window.closed.Load() {
+		t.Fatal("the handle does not know that the window closed")
+	}
+}
+
 func TestCallbacksRunInOrderOffTheCallersGoroutine(t *testing.T) {
 	var c callbacks
 	var mu sync.Mutex

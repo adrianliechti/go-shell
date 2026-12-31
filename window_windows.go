@@ -243,7 +243,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	hwnd := sw.hwnd
 	// When the app supplied its page color we can show the native window
 	// immediately, even on a cold start of the browser process.
-	early := a.created == 0 && hooks.window == nil && spec.background != 0 && !spec.Hidden
+	early := a.created == 0 && (hooks.window == nil || hooks.onWindow != nil) && spec.background != 0 && !spec.Hidden
 	if !spec.Hidden && !early {
 		sw.cloak()
 	}
@@ -263,7 +263,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		}
 	}
 
-	switch placementFor(front != nil, spec.NoSavedPlacement, spec.floating()) {
+	switch placementFor(front != nil, spec.NoSavedPlacement || spec.Position != nil, spec.floating()) {
 	case placeRestore:
 		if a.dataPath != "" {
 			sw.placementPath = filepath.Join(a.dataPath, "window.json")
@@ -271,6 +271,9 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 		}
 	case placeCascade:
 		cascadeFrom(hwnd, front.hwnd, spec.sized)
+	}
+	if p := spec.Position; p != nil {
+		procSetWindowPos.Call(hwnd, 0, uintptr(p.X), uintptr(p.Y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 	}
 
 	if early {
@@ -318,9 +321,7 @@ func (a *winApp) openWindow(address string, hooks *windowHooks) (*shellWindow, e
 	if hooks.Renderer != nil {
 		hooks.Renderer.attach(newDCDevice(hwnd))
 	}
-	if hooks.window != nil {
-		hooks.window.attach(hwnd, winControl{hooks.window})
-	}
+	hooks.attach(hwnd, func(w *Window) windowControl { return winControl{w} })
 	sw.hooks = hooks
 	if hooks.OnFocusChange != nil {
 		// The initial WM_ACTIVATE may have preceded hook installation.

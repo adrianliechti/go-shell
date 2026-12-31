@@ -61,6 +61,12 @@ func (s WindowOptions) validate() error {
 		}
 	}
 
+	if p := s.Position; p != nil {
+		if err := (Rect{X: p.X, Y: p.Y, Width: 1, Height: 1}).validate(); err != nil {
+			return err
+		}
+	}
+
 	return s.validateLimits()
 }
 

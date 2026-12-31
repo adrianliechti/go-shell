@@ -199,6 +199,10 @@ Each window can have its own `Renderer`, attached before navigation. Use
 `OnClose` to release per-window resources. A window can add `Microphone`
 permission to the app's defaults.
 
+`Options.OnWindow` receives the handle of the initial window, with the methods
+that `NewWindow` gives for others. `WindowOptions.Position` opens a window at a
+place on the screen instead of next to the one in front.
+
 For native setup, `Options.OnWindowCreated` receives the initial window's
 borrowed NSWindow pointer or HWND as a `uintptr`. Set
 `WindowOptions.OnWindowCreated` separately on additional windows. The
