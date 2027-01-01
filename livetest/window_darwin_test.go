@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -130,6 +132,7 @@ func TestMain(m *testing.M) {
 						if (file) dataTransfer.setData("application/x-shell-file", file);
 						if (file === "tab") dataTransfer.setData("application/x-shell-tear-off", "1");
 					}, true);
+					addEventListener("mouseup", () => console.info("button is up"));
 				</script>`)
 				return
 			}
@@ -232,6 +235,79 @@ func TestDragOutFile(t *testing.T) {
 		if got, want := dragSlidesBack(), test.file != "tab"; got != want {
 			t.Errorf("dragging %q slides back: %v, want %v", test.file, got, want)
 		}
+	}
+}
+
+func TestDragFiles(t *testing.T) {
+	interceptDrags()
+	holdButton(true)
+	defer holdButton(false)
+	loaded := make(chan shell.PageEvent, 1)
+	said := make(chan shell.ConsoleMessage, 8)
+	w := create(t, shell.WindowOptions{
+		Path: "/drag", Width: 300, Height: 200, NoSavedPlacement: true, NoActivate: true,
+		OnPageEvent: func(e shell.PageEvent) { loaded <- e },
+		OnConsole:   func(m shell.ConsoleMessage) { said <- m },
+	})
+	if e := receive(t, loaded); e.Kind != shell.PageLoaded {
+		t.Fatal(e)
+	}
+	opts := shell.DragOptions{
+		Names: []string{"ü 1.jpg", "notes.go-shell-test", "gone.pdf"},
+		Write: func(n int, path string) error {
+			if n == 2 {
+				return errors.New("no such report")
+			}
+			return os.WriteFile(path, []byte{byte('a' + n)}, 0o600)
+		},
+	}
+	type result struct {
+		taken bool
+		err   error
+	}
+	drag := func() <-chan result {
+		ended := make(chan result, 1)
+		go func() {
+			taken, err := shell.DragFiles(opts)
+			ended <- result{taken, err}
+		}()
+		return ended
+	}
+
+	dragMouse(w.Handle(), true, 50)
+	ended := drag()
+	waitFor(t, "the drag to begin", dragBegan)
+	folder := t.TempDir()
+	lines := strings.Split(takeFiles(folder), "\n")
+	if len(lines) != 3 || lines[0] != "ü 1.jpg public.jpeg" || !strings.HasPrefix(lines[1], "notes.go-shell-test ") || lines[2] != "no such report" {
+		t.Errorf("took %q", lines)
+	}
+	for name, want := range map[string]string{"ü 1.jpg": "a", "notes.go-shell-test": "b"} {
+		if got, err := os.ReadFile(filepath.Join(folder, name)); string(got) != want {
+			t.Errorf("%s is %q, %v", name, got, err)
+		}
+	}
+	if got := receive(t, ended); !got.taken || got.err != nil {
+		t.Errorf("dropped, but got %+v", got)
+	}
+	if m := receive(t, said); m.Text != "button is up" {
+		t.Errorf("the page heard %q", m.Text)
+	}
+
+	ended = drag()
+	waitFor(t, "the next drag to begin", dragBegan)
+	if _, err := shell.DragFiles(opts); err == nil {
+		t.Error("began a second drag")
+	}
+	cancelDrag()
+	if got := receive(t, ended); got.taken || got.err != nil {
+		t.Errorf("canceled, but got %+v", got)
+	}
+
+	// The user was faster than the page.
+	holdButton(false)
+	if got := receive(t, drag()); got.taken || got.err != nil || dragBegan() {
+		t.Errorf("released before, but got %+v", got)
 	}
 }
 

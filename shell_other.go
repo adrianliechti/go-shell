@@ -24,6 +24,8 @@ func contextMenu([]MenuItem) (string, error) {
 	return "", errors.ErrUnsupported
 }
 
+func dragFiles(DragOptions) (bool, error) { return false, errors.ErrUnsupported }
+
 func quit() {}
 
 func writeClipboard(clipboardData) error { return errors.ErrUnsupported }

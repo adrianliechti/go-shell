@@ -54,6 +54,7 @@ extern void shellFocusChanged(uintptr_t ctx, bool focused);
 - (void)closeTray;
 - (void)fitTrayToHeight:(CGFloat)height;
 - (ShellWindow *)activeWindow;
+- (ShellWindow *)windowFor:(NSWindow *)window;
 - (BOOL)isAppURL:(NSURL *)url;
 - (void)showCommandStatesOf:(ShellWindow *)window;
 

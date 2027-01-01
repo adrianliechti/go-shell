@@ -49,6 +49,7 @@ void ShellMessage(const char *title, const char *message, bool confirm, uintptr_
 void ShellSetTrayMenu(const char *items);
 bool ShellToggleTrayPopover(void);
 void ShellContextMenu(const char *items, uintptr_t ctx);
+void ShellDragFiles(const char *names, const void *image, size_t length, uintptr_t ctx);
 
 uintptr_t ShellOpenWindow(const ShellWindowOptions *options);
 bool ShellRaiseMainWindow(void);

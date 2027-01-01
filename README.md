@@ -518,6 +518,31 @@ variable, or remove the drop target, right away.
 WebView2 ignores the path and handles `DownloadURL`, an absolute address of a
 single file, as Chromium does.
 
+Files that do not exist yet, such as an export, need `DragFiles` on macOS. The
+page cancels its own drag and asks a handler to begin one:
+
+```js
+row.addEventListener("dragstart", (event) => {
+  event.preventDefault();
+  // WebKit empties the drag at the end of this event, so begin after it.
+  setTimeout(() => fetch("/api/drag", { method: "POST" }));
+});
+```
+
+```go
+taken, err := shell.DragFiles(shell.DragOptions{
+	Names: []string{"report.pdf"},
+	Image: thumbnail, // PNG or JPEG, or nil for the icon of the file type
+	Write: func(n int, path string) error { return exportReport(path) },
+})
+```
+
+It returns when the user lets go of the mouse, with `true` if another app took
+the files. That app then has them written where it wants them, which may take a
+while. The button has to be down when the drag begins, so do slow work in
+`Write`. Only apps that accept promised files take them, as Finder does. Windows
+returns `errors.ErrUnsupported`.
+
 For something that becomes a window where the user drops it, such as a tab, add
 an `application/x-shell-tear-off` entry with any text. On macOS, `dragend` then
 comes at once if nothing took the drag. Otherwise its image slides back to where
