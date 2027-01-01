@@ -17,7 +17,7 @@ type testClip struct {
 }
 
 // testClips are testdata/clips.json, made with ffmpeg. The videos are
-// twelve pictures of 66×50, each brighter than the one before (Y is
+// twelve pictures of 66×50 (VP9's are larger, as hardware wants), each brighter than the one before (Y is
 // 40+12n), with U 90 on the left and 160 on the right, and V 110 at the
 // top and 150 at the bottom; H.264's and HEVC's have B frames. The audio is
 // 0.3 s of a 440 Hz sine, 48 kHz stereo.
@@ -122,13 +122,14 @@ func checkPictures(t *testing.T, c testClip, frames []MediaFrame, ordered bool) 
 				t.Errorf("picture %d: %s is %d, want %d", n, what, got, want)
 			}
 		}
-		for _, p := range [][2]int{{0, 0}, {8, 8}, {65, 0}, {0, 49}, {65, 49}} {
+		w, h := c.Width, c.Height
+		for _, p := range [][2]int{{0, 0}, {8, 8}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}} {
 			near("Y", at(p[0], p[1]), 40+12*n)
 			u, v := 90, 110
-			if p[0] > 33 {
+			if p[0] > w/2 {
 				u = 160
 			}
-			if p[1] > 25 {
+			if p[1] > h/2 {
 				v = 150
 			}
 			x, y := p[0]/2*2, f.Height+p[1]/2
