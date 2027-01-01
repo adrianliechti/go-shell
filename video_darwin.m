@@ -2,7 +2,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <QuartzCore/QuartzCore.h>
 #import <VideoToolbox/VideoToolbox.h>
-#import "video_darwin.h"
+#import "format_darwin.h"
 
 // A video's samples go to AVFoundation's renderers, which decode them
 // (VideoToolbox, AudioToolbox) and present them on a synchronizer's
@@ -46,7 +46,7 @@ int ShellDecodes(const char *codec) {
 
 // The format description of a video track: its decoder configuration as
 // the sample description's extension atom.
-static CMFormatDescriptionRef VideoFormat(ShellTrack t) {
+CMFormatDescriptionRef ShellVideoFormat(ShellTrack t) {
     if (!t.config || t.configSize <= 0) return NULL;
     CMVideoCodecType type;
     NSString *box;
@@ -78,7 +78,7 @@ static CMFormatDescriptionRef VideoFormat(ShellTrack t) {
 
 // The format description of an audio track: AAC (its ES_Descriptor is the
 // magic cookie), MP3, or Opus (its OpusHead).
-static CMFormatDescriptionRef AudioFormat(ShellTrack t) {
+CMFormatDescriptionRef ShellAudioFormat(ShellTrack t) {
     AudioStreamBasicDescription asbd = {0};
     asbd.mSampleRate = t.sampleRate > 0 ? t.sampleRate : 44100;
     asbd.mChannelsPerFrame = MAX(t.channels, 1);
@@ -124,7 +124,7 @@ static ShellVideoTrack *NewTrack(ShellTrack t) {
     ShellVideoTrack *track = [ShellVideoTrack new];
     track.video = t.video != 0;
     track.timescale = (int32_t)MIN(MAX(t.timescale, 1), INT32_MAX);
-    CMFormatDescriptionRef format = track.video ? VideoFormat(t) : AudioFormat(t);
+    CMFormatDescriptionRef format = track.video ? ShellVideoFormat(t) : ShellAudioFormat(t);
     if (format) track.format = (__bridge_transfer id)format;
     return track;
 }

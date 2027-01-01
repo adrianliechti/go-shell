@@ -176,3 +176,14 @@ func mfTime(v int64, timescale uint32) int64 {
 	}
 	return v/int64(timescale)*10_000_000 + v%int64(timescale)*10_000_000/int64(timescale)
 }
+
+// mediaTime is mfTime's inverse. It is exact for timescales up to 5 MHz.
+func mediaTime(v int64, timescale uint32) int64 {
+	const second = 10_000_000
+	whole, part := v/second, v%second*int64(timescale)
+	half := int64(second / 2)
+	if part < 0 {
+		half = -half
+	}
+	return whole*int64(timescale) + (part+half)/second
+}

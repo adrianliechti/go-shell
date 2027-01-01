@@ -759,6 +759,23 @@ s.Present(clip, []shell.Layer{background, {ID: 9, Bounds: box, Video: v, Fit: sh
 - A video shows in at most one layer of one surface; omit it to hide its
   frames. `Close` stops it, and closing the window closes all videos.
 
+A `Decoder` decodes to memory instead, for an app that wants the pixels or
+the sound: NV12 pictures (P010 for 10 bits) and planar floats. It needs no
+window.
+
+```go
+d, err := shell.NewDecoder(track, shell.DecoderOptions{LowLatency: true})
+frames, err := d.Decode(sample) // none yet, or also those of samples before
+frames, err = d.Flush()         // what it still holds; then a key frame
+```
+
+- It decodes what `shell.CanDecode(codec)` says: on macOS what a `Video`
+  plays; on Windows H.264, AAC and MP3, and with their Store extensions
+  HEVC, VP9 and AV1.
+- Pictures come in the order they are shown when `Ordered` (Windows), else
+  in the order they are decoded, which differs with B frames. `LowLatency`
+  has Windows return each picture with its sample, for streams without them.
+
 ## Packaging
 
 An app ships a single `appicon.png` (square, ideally 1024x1024) next to its

@@ -310,15 +310,24 @@ func newMediaType(t MediaTrack) (*comObject, error) {
 	return mt, nil
 }
 
+// emptySample makes a sample of a buffer with room for size bytes.
+func emptySample(size int) (s, b *comObject, err error) {
+	if r, _, _ := procMFCreateSample.Call(uintptr(unsafe.Pointer(&s))); int32(r) < 0 {
+		return nil, nil, checkMF("MFCreateSample", r)
+	}
+	if r, _, _ := procMFCreateMemoryBuffer.Call(uintptr(max(size, 1)), uintptr(unsafe.Pointer(&b))); int32(r) < 0 {
+		release(s)
+		return nil, nil, checkMF("MFCreateMemoryBuffer", r)
+	}
+	s.call(sampleAddBuffer, uintptr(unsafe.Pointer(b)))
+	return s, b, nil
+}
+
 // newSample makes a sample of data at a time and duration (100 ns).
 func newSample(data []byte, time, duration int64, key bool) (*comObject, error) {
-	var s, b *comObject
-	if r, _, _ := procMFCreateSample.Call(uintptr(unsafe.Pointer(&s))); int32(r) < 0 {
-		return nil, checkMF("MFCreateSample", r)
-	}
-	if r, _, _ := procMFCreateMemoryBuffer.Call(uintptr(max(len(data), 1)), uintptr(unsafe.Pointer(&b))); int32(r) < 0 {
-		release(s)
-		return nil, checkMF("MFCreateMemoryBuffer", r)
+	s, b, err := emptySample(len(data))
+	if err != nil {
+		return nil, err
 	}
 	defer release(b)
 	var p *byte
@@ -329,7 +338,6 @@ func newSample(data []byte, time, duration int64, key bool) (*comObject, error) 
 	copy(unsafe.Slice(p, len(data)), data)
 	b.call(bufferUnlock)
 	b.call(bufferSetCurrentLength, uintptr(len(data)))
-	s.call(sampleAddBuffer, uintptr(unsafe.Pointer(b)))
 	s.call(sampleSetSampleTime, uintptr(time))
 	if duration > 0 {
 		s.call(sampleSetSampleDuration, uintptr(duration))
@@ -340,22 +348,29 @@ func newSample(data []byte, time, duration int64, key bool) (*comObject, error) 
 	return s, nil
 }
 
-// decodes reports whether a decoder (an MFT) of a subtype is installed.
-func mfDecodes(c mfCodec) bool {
-	done, err := mfStart()
-	if err != nil {
-		return false
-	}
-	defer done()
-	if procMFTEnumEx.Find() != nil {
-		return false
-	}
-	category, major := mftCategoryAudioDecoder, mfMediaTypeAudio
+// mfTypeInfo is an MFT_REGISTER_TYPE_INFO.
+type mfTypeInfo struct{ major, subtype comGUID }
+
+func mfType(c mfCodec) mfTypeInfo {
 	if c.video {
-		category, major = mftCategoryVideoDecoder, mfMediaTypeVideo
+		return mfTypeInfo{mfMediaTypeVideo, mediaSubtype(c.subtype)}
 	}
-	input := struct{ major, subtype comGUID }{major, mediaSubtype(c.subtype)}
-	const flags = 0x1 | 0x2 | 0x4 | 0x40 // sync, async, hardware, sort and filter
+	return mfTypeInfo{mfMediaTypeAudio, mediaSubtype(c.subtype)}
+}
+
+const (
+	mftSync     = 0x1
+	mftAsync    = 0x2
+	mftHardware = 0x4
+	mftSort     = 0x40 // sort and filter
+)
+
+// mfTransforms returns the activation objects of the transforms (MFTs)
+// installed in a category that take an input and make an output; nil is any.
+func mfTransforms(category comGUID, flags uintptr, input, output *mfTypeInfo) []*comObject {
+	if procMFTEnumEx.Find() != nil {
+		return nil
+	}
 	var list *uintptr
 	var count uint32
 	var r uintptr
@@ -363,18 +378,39 @@ func mfDecodes(c mfCodec) bool {
 		// MFTEnumEx takes guidCategory by value. Windows ARM64 passes
 		// a 16-byte GUID in x0 and x1, shifting the other arguments.
 		words := *(*[2]uintptr)(unsafe.Pointer(&category))
-		r, _, _ = procMFTEnumEx.Call(words[0], words[1], flags, uintptr(unsafe.Pointer(&input)), 0,
+		r, _, _ = procMFTEnumEx.Call(words[0], words[1], flags, uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(output)),
 			uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
 	} else {
-		r, _, _ = procMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), flags, uintptr(unsafe.Pointer(&input)), 0,
+		r, _, _ = procMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), flags, uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(output)),
 			uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
 	}
 	if int32(r) < 0 || list == nil {
+		return nil
+	}
+	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(list)))
+	out := make([]*comObject, 0, count)
+	for _, a := range unsafe.Slice(list, count) {
+		out = append(out, (*comObject)(unsafe.Pointer(a)))
+	}
+	return out
+}
+
+// mfDecodes reports whether a decoder of a codec is installed, among those
+// flags tell.
+func mfDecodes(c mfCodec, flags uintptr) bool {
+	done, err := mfStart()
+	if err != nil {
 		return false
 	}
-	for _, a := range unsafe.Slice(list, count) {
-		release((*comObject)(unsafe.Pointer(a)))
+	defer done()
+	category := mftCategoryAudioDecoder
+	if c.video {
+		category = mftCategoryVideoDecoder
 	}
-	procCoTaskMemFree.Call(uintptr(unsafe.Pointer(list)))
-	return count > 0
+	input := mfType(c)
+	list := mfTransforms(category, flags|mftSort, &input, nil)
+	for _, a := range list {
+		release(a)
+	}
+	return len(list) > 0
 }

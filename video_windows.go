@@ -18,7 +18,7 @@ import (
 
 func platformDecodes(codec string) bool {
 	c, ok := mfCodecOf(codec)
-	return ok && mfDecodes(c)
+	return ok && mfDecodes(c, mftSync|mftAsync|mftHardware)
 }
 
 // mediaDevice is the Direct3D device and Media Engine factory videos share.

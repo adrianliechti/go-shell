@@ -65,6 +65,13 @@ func TestMFConversions(t *testing.T) {
 			t.Errorf("mfTime(%d, %d) = %d, want %d", c.v, c.ts, got, c.want)
 		}
 	}
+	for _, ts := range []uint32{1, 30, 15360, 44100, 48000, 90000, 1_000_000} {
+		for _, v := range []int64{0, 1, 2, 1023, 90001, 1<<30 + 7, -1, -1024} {
+			if got := mediaTime(mfTime(v, ts), ts); got != v {
+				t.Errorf("mediaTime of %d/%d = %d", v, ts, got)
+			}
+		}
+	}
 	for codec, subtype := range map[string]uint32{"hvc1.1.6.L93.B0": 0x43564548, "vp09.00.10.08": 0x30395056, "av01.0.04M.08": 0x31305641, "mp4a.40.2": 0x1610, "mp3": 0x55, "opus": 0x704F} {
 		if c, ok := mfCodecOf(codec); !ok || c.subtype != subtype {
 			t.Errorf("mfCodecOf(%s) = %+v", codec, c)
