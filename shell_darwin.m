@@ -723,6 +723,7 @@ static BOOL SameOrigin(NSURL *base, NSURL *url) {
     if (controller.external) {
         configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     }
+    configuration.preferences.elementFullscreenEnabled = YES;
     if (self.debug) {
         [configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
     }

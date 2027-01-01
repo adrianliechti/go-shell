@@ -523,6 +523,12 @@ an `application/x-shell-tear-off` entry with any text. On macOS, `dragend` then
 comes at once if nothing took the drag. Otherwise its image slides back to where
 it began first. Open the window with `WindowOptions.Position`.
 
+### Full screen
+
+On macOS a page fills the screen with the standard `element.requestFullscreen()`,
+also from a window that is full screen already. Esc ends it, so listen for
+`fullscreenchange`. WebView2 makes the element only as large as the page.
+
 ### Local HTTP and WebSockets
 
 With `Handler`, the shell listens on `127.0.0.1` on an OS-assigned TCP port.
