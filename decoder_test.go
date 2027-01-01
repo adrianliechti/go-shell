@@ -59,7 +59,7 @@ func needDecoder(t *testing.T, codec string) {
 	always := []string{"avc1", "hvc1", "mp4a", "opus", "mp3"}
 	switch runtime.GOOS {
 	case "windows":
-		always = []string{"avc1", "mp4a"}
+		always = []string{"avc1", "mp4a", "opus", "mp3"}
 	case "darwin":
 	default:
 		always = nil

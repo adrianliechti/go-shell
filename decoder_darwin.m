@@ -28,8 +28,6 @@
 }
 @end
 
-int ShellCanDecode(const char *codec) { return ShellDecodes(codec); }
-
 static OSStatus OpenVideo(ShellDecoder *d, int depth, int lowLatency, int fullRange) {
     OSType pixels = depth > 8 ? (fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
                               : (fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
@@ -81,6 +79,39 @@ void *ShellDecoderCreate(ShellTrack t, int depth, int lowLatency, int fullRange,
         *status = t.video ? OpenVideo(d, depth, lowLatency, fullRange) : OpenAudio(d, 960);
         return *status == noErr ? (__bridge_retained void *)d : NULL;
     }
+}
+
+// Opens tells whether a decoder opens: in a virtual machine, VideoToolbox
+// says it has hardware decoders that don't.
+static BOOL Opens(ShellTrack t) {
+    int status = 0;
+    void *d = ShellDecoderCreate(t, 8, 0, 0, &status);
+    if (d) ShellDecoderRelease(d);
+    return d != NULL;
+}
+
+int ShellCanDecode(const char *codec) {
+    if (!ShellDecodes(codec)) return 0;
+    if (strncmp(codec, "vp09", 4) == 0) {
+        static BOOL vp9;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            static const uint8_t vpcC[] = {1, 0, 0, 0, 0, 10, 0x82, 1, 1, 1, 0, 0};
+            vp9 = Opens((ShellTrack){.video = 1, .codec = "vp09", .config = vpcC, .configSize = sizeof vpcC, .timescale = 1000, .width = 320, .height = 180});
+        });
+        return vp9;
+    }
+    if (strncmp(codec, "av01", 4) == 0) {
+        static BOOL av1;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            // (with the sequence header of a stream of 322x182)
+            static const uint8_t av1C[] = {0x81, 0, 0x0c, 0, 0x0a, 0x0e, 0, 0, 0, 4, 0x3d, 6, 0xd4, 0x6a, 0xf9, 0x10, 0x10, 0x10, 0x10, 0x40};
+            av1 = Opens((ShellTrack){.video = 1, .codec = "av01", .config = av1C, .configSize = sizeof av1C, .timescale = 1000, .width = 322, .height = 182});
+        });
+        return av1;
+    }
+    return 1;
 }
 
 static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellDecoded *out) {
