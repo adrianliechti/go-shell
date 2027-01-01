@@ -67,7 +67,7 @@ func (d *vtDecoder) decode(s MediaSample) ([]MediaFrame, error) {
 	if s.Preroll {
 		c.preroll = 1
 	}
-	var f C.ShellFrame
+	var f C.ShellDecoded
 	if status := C.ShellDecoderDecode(d.decoder, c, C.int(frames), &f); status != 0 {
 		return nil, fmt.Errorf("shell: decoding failed: error %d", int(status))
 	}
@@ -77,7 +77,7 @@ func (d *vtDecoder) decode(s MediaSample) ([]MediaFrame, error) {
 	if f.channels > 0 {
 		out := MediaFrame{PTS: s.PTS, SampleRate: float64(f.sampleRate), Channels: int(f.channels),
 			Samples: make([]float32, int(f.channels)*int(f.frames))}
-		C.ShellFrameTake(f, unsafe.Pointer(&out.Samples[0]))
+		C.ShellDecodedTake(f, unsafe.Pointer(&out.Samples[0]))
 		return []MediaFrame{out}, nil
 	}
 	out := MediaFrame{PTS: s.PTS, Width: int(f.width), Height: int(f.height), Stride: int(f.stride), Depth: 8}
@@ -85,7 +85,7 @@ func (d *vtDecoder) decode(s MediaSample) ([]MediaFrame, error) {
 		out.Depth = 10
 	}
 	out.Pix = make([]byte, out.Stride*(out.Height+(out.Height+1)/2))
-	C.ShellFrameTake(f, unsafe.Pointer(&out.Pix[0]))
+	C.ShellDecodedTake(f, unsafe.Pointer(&out.Pix[0]))
 	return []MediaFrame{out}, nil
 }
 

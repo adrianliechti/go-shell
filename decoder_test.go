@@ -74,7 +74,7 @@ func needDecoder(t *testing.T, codec string) {
 
 func TestDecoderPictures(t *testing.T) {
 	clips := testClips(t)
-	for _, name := range []string{"h264", "hevc", "hevc10", "vp9", "av1"} {
+	for _, name := range []string{"h264", "h264live", "hevc", "hevc10", "vp9", "av1"} {
 		t.Run(name, func(t *testing.T) {
 			c := clips[name]
 			needDecoder(t, c.Codec)
@@ -141,13 +141,10 @@ func checkPictures(t *testing.T, c testClip, frames []MediaFrame, ordered bool) 
 // Without B frames, each picture comes with its sample.
 func TestDecoderLowLatency(t *testing.T) {
 	clips := testClips(t)
-	for _, name := range []string{"vp9", "h264"} {
+	for _, name := range []string{"h264live", "vp9", "av1"} {
 		t.Run(name, func(t *testing.T) {
 			c := clips[name]
 			needDecoder(t, c.Codec)
-			if name == "h264" { // (its first picture, and no other, is one by itself)
-				c.Samples = c.Samples[:1]
-			}
 			d, err := NewDecoder(c.MediaTrack, DecoderOptions{LowLatency: true})
 			if err != nil {
 				t.Fatal(err)

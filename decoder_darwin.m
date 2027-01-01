@@ -83,7 +83,7 @@ void *ShellDecoderCreate(ShellTrack t, int depth, int lowLatency, int fullRange,
     }
 }
 
-static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellFrame *out) {
+static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellDecoded *out) {
     // The block buffer borrows the data: without the asynchronous flag, the
     // session is done with it when DecodeFrame returns.
     CMBlockBufferRef data = NULL;
@@ -128,7 +128,7 @@ static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellFrame *out) {
     return noErr;
 }
 
-static OSStatus DecodeAudio(ShellDecoder *d, ShellSample s, int opusFrames, ShellFrame *out) {
+static OSStatus DecodeAudio(ShellDecoder *d, ShellSample s, int opusFrames, ShellDecoded *out) {
     if (d.opus && opusFrames != d.opusFrames) {
         OSStatus status = OpenAudio(d, opusFrames);
         if (status != noErr) return status;
@@ -158,7 +158,7 @@ static OSStatus DecodeAudio(ShellDecoder *d, ShellSample s, int opusFrames, Shel
     return noErr;
 }
 
-int ShellDecoderDecode(void *ptr, ShellSample s, int opusFrames, ShellFrame *out) {
+int ShellDecoderDecode(void *ptr, ShellSample s, int opusFrames, ShellDecoded *out) {
     @autoreleasepool {
         ShellDecoder *d = (__bridge ShellDecoder *)ptr;
         return d->track.video ? DecodeVideo(d, s, out) : DecodeAudio(d, s, opusFrames, out);
@@ -178,7 +178,7 @@ void ShellDecoderRelease(void *ptr) {
     }
 }
 
-void ShellFrameTake(ShellFrame f, void *dst) {
+void ShellDecodedTake(ShellDecoded f, void *dst) {
     @autoreleasepool {
         if (f.channels) {
             AVAudioPCMBuffer *pcm = (__bridge_transfer AVAudioPCMBuffer *)f.ref;

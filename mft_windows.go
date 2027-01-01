@@ -100,11 +100,13 @@ func (t *mfThread) stop() { close(t.calls) }
 
 // transform is an MFT with one input and one output.
 type transform struct {
-	mft      *comObject
-	info     struct{ flags, size, alignment uint32 } // its output's
-	started  bool
-	spare    *comObject   // a sample for its output, unless it provides them
-	onChange func() error // takes a new output type
+	mft     *comObject
+	info    struct{ flags, size, alignment uint32 } // its output's
+	started bool
+	// spare is a sample for its output, and room its buffer; nil when the
+	// transform provides them.
+	spare, room *comObject
+	onChange    func() error // takes a new output type
 }
 
 // openTransform activates the first transform of a list that set takes, and
@@ -140,15 +142,13 @@ func (t *transform) start() error {
 	if err := checkMF("GetOutputStreamInfo", t.mft.call(mftGetOutputStreamInfo, 0, uintptr(unsafe.Pointer(&t.info)))); err != nil {
 		return err
 	}
-	release(t.spare)
-	t.spare = nil
+	t.dropSpare()
 	if t.info.flags&mftProvidesSamples == 0 {
 		s, b, err := emptySample(int(t.info.size))
 		if err != nil {
 			return err
 		}
-		release(b)
-		t.spare = s
+		t.spare, t.room = s, b
 	}
 	if !t.started {
 		t.started = true
@@ -158,12 +158,18 @@ func (t *transform) start() error {
 	return nil
 }
 
+func (t *transform) dropSpare() {
+	release(t.spare)
+	release(t.room)
+	t.spare, t.room = nil, nil
+}
+
 func (t *transform) close() {
 	if t.started {
 		t.message(mftMessageFlush)
 		t.message(mftMessageEnd)
 	}
-	release(t.spare)
+	t.dropSpare()
 	release(t.mft)
 }
 
@@ -206,6 +212,7 @@ func (t *transform) collect(take func(*comObject) error) error {
 		}
 		if t.spare != nil {
 			t.spare.call(attrDeleteAllItems)
+			t.room.call(bufferSetCurrentLength, 0)
 			out.sample = addRef(t.spare)
 		}
 		var status uint32

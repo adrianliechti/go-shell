@@ -187,3 +187,60 @@ func mediaTime(v int64, timescale uint32) int64 {
 	}
 	return whole*int64(timescale) + (part+half)/second
 }
+
+// avcSample converts an H.264 access unit in Annex B to one of 4-byte
+// lengths, without its parameter sets and delimiters. config is its avcC,
+// nil unless it has parameter sets.
+func avcSample(annexB []byte) (data, config []byte, key bool) {
+	var sps, pps []byte
+	for _, u := range splitAnnexB(annexB) {
+		switch u[0] & 0x1F {
+		case 7:
+			sps = u
+			continue
+		case 8:
+			pps = u
+			continue
+		case 9:
+			continue
+		case 5:
+			key = true
+		}
+		data = append(binary.BigEndian.AppendUint32(data, uint32(len(u))), u...)
+	}
+	if len(sps) < 4 || len(pps) == 0 {
+		return data, nil, key
+	}
+	config = []byte{1, sps[1], sps[2], sps[3], 0xFF, 0xE1}
+	config = append(binary.BigEndian.AppendUint16(config, uint16(len(sps))), sps...)
+	config = append(binary.BigEndian.AppendUint16(append(config, 1), uint16(len(pps))), pps...)
+	if sps[1] == 100 { // High: 4:2:0, 8 bits
+		config = append(config, 0xFD, 0xF8, 0xF8, 0)
+	}
+	return data, config, key
+}
+
+// splitAnnexB returns the NAL units between start codes.
+func splitAnnexB(b []byte) (units [][]byte) {
+	start := -1
+	add := func(end int) {
+		if start < 0 {
+			return
+		}
+		for end > start && b[end-1] == 0 { // (trailing zeros, the next start code's first too)
+			end--
+		}
+		if end > start {
+			units = append(units, b[start:end])
+		}
+	}
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
+			add(i)
+			start = i + 3
+			i += 2
+		}
+	}
+	add(len(b))
+	return units
+}

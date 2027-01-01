@@ -776,6 +776,14 @@ frames, err = d.Flush()         // what it still holds; then a key frame
   in the order they are decoded, which differs with B frames. `LowLatency`
   has Windows return each picture with its sample, for streams without them.
 
+An `Encoder` makes H.264 of NV12 pictures, without B frames:
+
+```go
+e, err := shell.NewEncoder(shell.EncoderOptions{Codec: "avc1.42e01f", Width: 1280, Height: 720, Timescale: 90000})
+samples, err := e.Encode(frame, false) // true: a key frame
+track.Config = e.Config()              // its avcC, once there is a sample
+```
+
 ## Packaging
 
 An app ships a single `appicon.png` (square, ideally 1024x1024) next to its
