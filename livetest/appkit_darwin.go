@@ -248,6 +248,13 @@ static void interceptDrags(void) {
             return dragSession;
         }));
     }
+    // WebKit of macOS 26 still begins its drags here.
+    Method old = class_getInstanceMethod(NSView.class, NSSelectorFromString(@"dragImage:at:offset:event:pasteboard:source:slideBack:"));
+    if (!old) return;
+    method_setImplementation(old, imp_implementationWithBlock(^(id view, id image, NSPoint at, NSSize offset, id event, id pasteboard, id source, BOOL slideBack) {
+        dragSession = [FakeSession new];
+        dragSession.animatesToStartingPositionsOnCancelOrFail = slideBack;
+    }));
 }
 
 static bool dragSlidesBack(void) {

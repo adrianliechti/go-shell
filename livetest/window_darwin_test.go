@@ -373,7 +373,8 @@ func TestAppMenu(t *testing.T) {
 }
 
 func TestWindowPosition(t *testing.T) {
-	front := create(t, shell.WindowOptions{Width: 500, Height: 300})
+	// Small enough to fit on any screen, where a restored one may not be.
+	front := create(t, shell.WindowOptions{Width: 500, Height: 300, NoSavedPlacement: true})
 	at := shell.Point{X: 140, Y: 130}
 	w := create(t, shell.WindowOptions{Position: &at})
 	want, err := front.Bounds()
