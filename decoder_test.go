@@ -17,7 +17,8 @@ type testClip struct {
 }
 
 // testClips are testdata/clips.json, made with ffmpeg. The videos are
-// twelve pictures of 66×50 (VP9's are larger, as hardware wants), each brighter than the one before (Y is
+// twelve pictures of 66×50 (VP9's and AV1's are larger: Apple's hardware
+// decodes none below 64×64), each brighter than the one before (Y is
 // 40+12n), with U 90 on the left and 160 on the right, and V 110 at the
 // top and 150 at the bottom; H.264's and HEVC's have B frames. The audio is
 // 0.3 s of a 440 Hz sine, 48 kHz stereo.
