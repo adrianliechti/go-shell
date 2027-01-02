@@ -9,14 +9,12 @@
 
 @interface ShellDecoder : NSObject {
 @public
-    ShellTrack track; // config and codec: NULL
+    int32_t timescale;
     VTDecompressionSessionRef session;
 }
 @property(nonatomic, strong) id format; // CMFormatDescriptionRef
-@property(nonatomic, strong) NSData *config;
 @property(nonatomic, strong) AVAudioConverter *audio;
-@property(nonatomic) BOOL opus;
-@property(nonatomic) int opusFrames;
+@property(nonatomic, strong) AVAudioPCMBuffer *pcm;
 @end
 
 @implementation ShellDecoder
@@ -40,43 +38,37 @@ static OSStatus OpenVideo(ShellDecoder *d, int depth, int lowLatency, int fullRa
     return status;
 }
 
-// OpenAudio makes the converter of a format. Opus packets of another length
-// need another one.
-static OSStatus OpenAudio(ShellDecoder *d, int opusFrames) {
-    id desc = d.format;
-    if (d.opus) {
-        AudioStreamBasicDescription asbd = *CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)desc);
-        asbd.mFramesPerPacket = opusFrames;
-        CMAudioFormatDescriptionRef own = NULL;
-        OSStatus status = CMAudioFormatDescriptionCreate(NULL, &asbd, 0, NULL, d.config.length, d.config.bytes, NULL, &own);
-        if (status != noErr) return status;
-        desc = (__bridge_transfer id)own;
-    }
-    AVAudioFormat *from = [[AVAudioFormat alloc] initWithCMAudioFormatDescription:(__bridge CMAudioFormatDescriptionRef)desc];
+static OSStatus OpenAudio(ShellDecoder *d, ShellTrack t) {
+    AudioStreamBasicDescription asbd = *CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)d.format);
+    BOOL opus = asbd.mFormatID == kAudioFormatOpus;
+    // Opus packets can change duration. Use one variable-length converter
+    // for the whole stream so it keeps its prediction state.
+    if (opus) asbd.mFramesPerPacket = 0;
+    AVAudioFormat *from = [[AVAudioFormat alloc] initWithStreamDescription:&asbd];
     AVAudioFormat *to = from ? [[AVAudioFormat alloc] initStandardFormatWithSampleRate:from.sampleRate channels:from.channelCount] : nil;
     d.audio = to ? [[AVAudioConverter alloc] initFromFormat:from toFormat:to] : nil;
     if (!d.audio) return kAudioConverterErr_FormatNotSupported;
+    // ShellDecodedTake copies the samples before the next Decode.
+    d.pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:to frameCapacity:8192];
+    if (!d.pcm) return kAudio_MemFullError;
     d.audio.primeMethod = AVAudioConverterPrimeMethod_None;
-    if (d.config.length) d.audio.magicCookie = d.config;
-    d.opusFrames = opusFrames;
+    if (t.config && t.configSize > 0) d.audio.magicCookie = [NSData dataWithBytes:t.config length:t.configSize];
+    // AudioToolbox otherwise trims 120 frames at the start of each stream.
+    if (opus) d.audio.primeInfo = (AVAudioConverterPrimeInfo){0, 0};
     return noErr;
 }
 
 void *ShellDecoderCreate(ShellTrack t, int depth, int lowLatency, int fullRange, int *status) {
     @autoreleasepool {
         ShellDecoder *d = [ShellDecoder new];
-        d->track = t;
-        d.opus = t.codec && strcasecmp(t.codec, "opus") == 0;
-        if (t.config && t.configSize > 0) d.config = [NSData dataWithBytes:t.config length:t.configSize];
-        d->track.config = NULL;
-        d->track.codec = NULL;
+        d->timescale = (int32_t)MIN(t.timescale, INT32_MAX);
         CMFormatDescriptionRef format = t.video ? ShellVideoFormat(t) : ShellAudioFormat(t);
         if (!format) {
             *status = kCMFormatDescriptionError_InvalidParameter;
             return NULL;
         }
         d.format = (__bridge_transfer id)format;
-        *status = t.video ? OpenVideo(d, depth, lowLatency, fullRange) : OpenAudio(d, 960);
+        *status = t.video ? OpenVideo(d, depth, lowLatency, fullRange) : OpenAudio(d, t);
         return *status == noErr ? (__bridge_retained void *)d : NULL;
     }
 }
@@ -121,7 +113,7 @@ static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellDecoded *out) {
     size_t size = s.size;
     OSStatus status = CMBlockBufferCreateWithMemoryBlock(NULL, (void *)s.data, size, kCFAllocatorNull, NULL, 0, size, 0, &data);
     if (status != noErr) return status;
-    int32_t scale = (int32_t)MIN(MAX(d->track.timescale, 1), INT32_MAX);
+    int32_t scale = d->timescale;
     CMSampleTimingInfo timing = {
         .duration = s.duration ? CMTimeMake(s.duration, scale) : kCMTimeInvalid,
         .presentationTimeStamp = CMTimeMake(s.pts, scale),
@@ -142,7 +134,6 @@ static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellDecoded *out) {
                 image = CVPixelBufferRetain(decoded);
             }
         });
-    VTDecompressionSessionWaitForAsynchronousFrames(d->session);
     CFRelease(sample);
     if (status == noErr) status = result;
     if (!image) return status;
@@ -160,16 +151,13 @@ static OSStatus DecodeVideo(ShellDecoder *d, ShellSample s, ShellDecoded *out) {
 }
 
 static OSStatus DecodeAudio(ShellDecoder *d, ShellSample s, int opusFrames, ShellDecoded *out) {
-    if (d.opus && opusFrames != d.opusFrames) {
-        OSStatus status = OpenAudio(d, opusFrames);
-        if (status != noErr) return status;
-    }
     AVAudioCompressedBuffer *input = [[AVAudioCompressedBuffer alloc] initWithFormat:d.audio.inputFormat packetCapacity:1 maximumPacketSize:s.size];
-    AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:d.audio.outputFormat frameCapacity:8192];
-    if (!input || !pcm) return kAudio_MemFullError;
+    if (!input || input.byteCapacity < (uint32_t)s.size) return kAudio_MemFullError;
+    AVAudioPCMBuffer *pcm = d.pcm;
+    pcm.frameLength = 0;
     input.packetCount = 1;
     input.byteLength = (uint32_t)s.size;
-    if (input.packetDescriptions) input.packetDescriptions[0] = (AudioStreamPacketDescription){0, 0, (UInt32)s.size};
+    if (input.packetDescriptions) input.packetDescriptions[0] = (AudioStreamPacketDescription){0, (UInt32)opusFrames, (UInt32)s.size};
     memcpy(input.data, s.data, s.size);
     __block BOOL sent = NO;
     NSError *error = nil;
@@ -192,7 +180,7 @@ static OSStatus DecodeAudio(ShellDecoder *d, ShellSample s, int opusFrames, Shel
 int ShellDecoderDecode(void *ptr, ShellSample s, int opusFrames, ShellDecoded *out) {
     @autoreleasepool {
         ShellDecoder *d = (__bridge ShellDecoder *)ptr;
-        return d->track.video ? DecodeVideo(d, s, out) : DecodeAudio(d, s, opusFrames, out);
+        return d->session ? DecodeVideo(d, s, out) : DecodeAudio(d, s, opusFrames, out);
     }
 }
 
@@ -209,28 +197,35 @@ void ShellDecoderRelease(void *ptr) {
     }
 }
 
-void ShellDecodedTake(ShellDecoded f, void *dst) {
+int ShellDecodedTake(ShellDecoded f, void *dst) {
     @autoreleasepool {
         if (f.channels) {
             AVAudioPCMBuffer *pcm = (__bridge_transfer AVAudioPCMBuffer *)f.ref;
             for (int c = 0; c < f.channels; c++) {
                 memcpy((float *)dst + c * f.frames, pcm.floatChannelData[c], f.frames * sizeof(float));
             }
-            return;
+            return noErr;
         }
         CVPixelBufferRef image = f.ref;
-        if (CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+        CVReturn status = CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+        if (status == kCVReturnSuccess) {
             uint8_t *to = dst;
             for (int plane = 0; plane < 2; plane++) {
                 const uint8_t *from = CVPixelBufferGetBaseAddressOfPlane(image, plane);
                 size_t stride = CVPixelBufferGetBytesPerRowOfPlane(image, plane);
                 int rows = plane ? (f.height + 1) / 2 : f.height;
+                size_t width = plane ? f.stride : f.width * (f.wide ? 2 : 1);
+                if (!from || stride < width || CVPixelBufferGetHeightOfPlane(image, plane) < (size_t)rows) {
+                    status = kCVReturnInvalidPixelBufferAttributes;
+                    break;
+                }
                 for (int y = 0; y < rows; y++, to += f.stride) {
-                    memcpy(to, from + y * stride, MIN((size_t)f.stride, stride));
+                    memcpy(to, from + y * stride, width);
                 }
             }
             CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
         }
         CVPixelBufferRelease(image);
+        return status;
     }
 }

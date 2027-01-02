@@ -34,20 +34,29 @@
 - (void)add:(CMSampleBufferRef)buffer {
     CMBlockBufferRef block = CMSampleBufferGetDataBuffer(buffer);
     CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(buffer);
-    if (!block || !format) return;
+    if (!block || !format) {
+        error = kVTVideoEncoderMalfunctionErr;
+        return;
+    }
     size_t size = CMBlockBufferGetDataLength(block);
     NSMutableData *data = [NSMutableData dataWithLength:size];
-    if (CMBlockBufferCopyDataBytes(block, 0, size, data.mutableBytes) != kCMBlockBufferNoErr) return;
+    OSStatus status = CMBlockBufferCopyDataBytes(block, 0, size, data.mutableBytes);
+    if (status != noErr) {
+        error = status;
+        return;
+    }
     ShellEncoded *p = [ShellEncoded new];
     p.data = data;
-    NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
-    p.config = atoms[@"avcC"];
     p.pts = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(buffer), opts.timescale, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
     p.sync = YES;
     CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, false);
     if (attachments && CFArrayGetCount(attachments) > 0) {
         NSDictionary *first = (__bridge NSDictionary *)CFArrayGetValueAtIndex(attachments, 0);
         p.sync = ![first[(__bridge NSString *)kCMSampleAttachmentKey_NotSync] boolValue];
+    }
+    if (p.sync) {
+        NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+        p.config = atoms[@"avcC"];
     }
     @synchronized(self) {
         [self.packets addObject:p];
@@ -60,7 +69,14 @@ void *ShellEncoderCreate(ShellEncoding opts, int *status) {
         ShellEncoder *e = [ShellEncoder new];
         e->opts = opts;
         e.packets = [NSMutableArray new];
-        *status = VTCompressionSessionCreate(NULL, opts.width, opts.height, kCMVideoCodecType_H264, NULL, NULL, NULL, NULL, NULL, &e->session);
+        OSType pixels = opts.fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        NSDictionary *attrs = @{
+            (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(pixels),
+            (__bridge NSString *)kCVPixelBufferWidthKey: @(opts.width),
+            (__bridge NSString *)kCVPixelBufferHeightKey: @(opts.height),
+        };
+        *status = VTCompressionSessionCreate(NULL, opts.width, opts.height, kCMVideoCodecType_H264, NULL,
+                                             (__bridge CFDictionaryRef)attrs, NULL, NULL, NULL, &e->session);
         if (*status != noErr) return NULL;
         CFStringRef profile = opts.profile == 100  ? kVTProfileLevel_H264_High_AutoLevel
                               : opts.profile == 77 ? kVTProfileLevel_H264_Main_AutoLevel
@@ -87,21 +103,32 @@ int ShellEncoderEncode(void *ptr, const uint8_t *pixels, int stride, int64_t pts
         ShellEncoder *e = (__bridge ShellEncoder *)ptr;
         int w = e->opts.width, h = e->opts.height;
         CVPixelBufferRef image = NULL;
-        NSDictionary *attrs = @{(__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{}};
-        OSStatus status = CVPixelBufferCreate(NULL, w, h, e->opts.fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                                              (__bridge CFDictionaryRef)attrs, &image);
+        CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(e->session);
+        if (!pool) return kCVReturnAllocationFailed;
+        OSStatus status = CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &image);
         if (status != kCVReturnSuccess) return status;
         status = CVPixelBufferLockBaseAddress(image, 0);
         if (status != kCVReturnSuccess) {
             CVPixelBufferRelease(image);
             return status;
         }
-        for (int plane = 0; plane < 2; plane++) {
+        if (CVPixelBufferGetPlaneCount(image) != 2) status = kCVReturnInvalidPixelBufferAttributes;
+        for (int plane = 0; plane < 2 && status == noErr; plane++) {
             uint8_t *to = CVPixelBufferGetBaseAddressOfPlane(image, plane);
             size_t pitch = CVPixelBufferGetBytesPerRowOfPlane(image, plane);
-            for (int y = 0; y < (plane ? h / 2 : h); y++, pixels += stride) memcpy(to + y * pitch, pixels, w);
+            size_t rows = plane ? h / 2 : h;
+            if (!to || pitch < (size_t)w || CVPixelBufferGetHeightOfPlane(image, plane) < rows) {
+                status = kCVReturnInvalidPixelBufferAttributes;
+                break;
+            }
+            const uint8_t *from = pixels + (plane ? (size_t)h * stride : 0);
+            for (size_t y = 0; y < rows; y++) memcpy(to + y * pitch, from + y * stride, w);
         }
         CVPixelBufferUnlockBaseAddress(image, 0);
+        if (status != noErr) {
+            CVPixelBufferRelease(image);
+            return status;
+        }
         NSDictionary *props = key ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
         CMTime at = CMTimeMake(pts, e->opts.timescale);
         e->error = noErr;

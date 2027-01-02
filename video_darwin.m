@@ -12,8 +12,9 @@
 static const CMVideoCodecType ShellVP9 = 'vp09';
 static const CMVideoCodecType ShellAV1 = 'av01';
 
-static BOOL HasPrefix(const char *s, const char *prefix) {
-    return s && strncmp(s, prefix, strlen(prefix)) == 0;
+static BOOL IsCodec(const char *s, const char *prefix) {
+    size_t n = strlen(prefix);
+    return s && strncmp(s, prefix, n) == 0 && (!s[n] || (s[n] == '.' && s[n + 1]));
 }
 
 static BOOL Is(const char *s, const char *name) {
@@ -27,7 +28,7 @@ static void RegisterVP9(void) {
 }
 
 static BOOL IsAAC(const char *c) {
-    return HasPrefix(c, "mp4a.40") || Is(c, "mp4a.66") || Is(c, "mp4a.67") || Is(c, "mp4a.68");
+    return IsCodec(c, "mp4a.40") || Is(c, "mp4a.66") || Is(c, "mp4a.67") || Is(c, "mp4a.68");
 }
 
 static BOOL IsMP3(const char *c) {
@@ -35,12 +36,12 @@ static BOOL IsMP3(const char *c) {
 }
 
 int ShellDecodes(const char *codec) {
-    if (HasPrefix(codec, "avc1") || HasPrefix(codec, "avc3") || HasPrefix(codec, "hvc1") || HasPrefix(codec, "hev1")) return 1;
-    if (HasPrefix(codec, "vp09")) {
+    if (IsCodec(codec, "avc1") || IsCodec(codec, "avc3") || IsCodec(codec, "hvc1") || IsCodec(codec, "hev1")) return 1;
+    if (IsCodec(codec, "vp09")) {
         RegisterVP9();
         return VTIsHardwareDecodeSupported(ShellVP9);
     }
-    if (HasPrefix(codec, "av01")) return VTIsHardwareDecodeSupported(ShellAV1);
+    if (IsCodec(codec, "av01")) return VTIsHardwareDecodeSupported(ShellAV1);
     return IsAAC(codec) || IsMP3(codec) || Is(codec, "opus");
 }
 
@@ -50,17 +51,17 @@ CMFormatDescriptionRef ShellVideoFormat(ShellTrack t) {
     if (!t.config || t.configSize <= 0) return NULL;
     CMVideoCodecType type;
     NSString *box;
-    if (HasPrefix(t.codec, "avc1") || HasPrefix(t.codec, "avc3")) {
+    if (IsCodec(t.codec, "avc1") || IsCodec(t.codec, "avc3")) {
         type = kCMVideoCodecType_H264;
         box = @"avcC";
-    } else if (HasPrefix(t.codec, "hvc1") || HasPrefix(t.codec, "hev1")) {
+    } else if (IsCodec(t.codec, "hvc1") || IsCodec(t.codec, "hev1")) {
         type = kCMVideoCodecType_HEVC;
         box = @"hvcC";
-    } else if (HasPrefix(t.codec, "vp09")) {
+    } else if (IsCodec(t.codec, "vp09")) {
         RegisterVP9();
         type = ShellVP9;
         box = @"vpcC";
-    } else if (HasPrefix(t.codec, "av01")) {
+    } else if (IsCodec(t.codec, "av01")) {
         type = ShellAV1;
         box = @"av1C";
     } else {

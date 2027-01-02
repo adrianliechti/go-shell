@@ -201,7 +201,7 @@ func (e *mftEncoder) encode(f MediaFrame, duration uint32, key bool) (samples []
 		}
 		ts := e.opts.Timescale
 		var in *comObject
-		if in, err = newSample(pix[:f.Width*(f.Height+f.Height/2)], mfTime(f.PTS, ts), mfTime(int64(duration), ts), false); err != nil {
+		if in, err = newSample(pix[:f.Width*(f.Height+f.Height/2)], mfTime(f.PTS, ts), mfTime(int64(duration), ts), false, e.inputAlignment); err != nil {
 			return
 		}
 		defer release(in)

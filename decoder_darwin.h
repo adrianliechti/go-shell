@@ -18,4 +18,4 @@ void *ShellDecoderCreate(ShellTrack t, int depth, int lowLatency, int fullRange,
 int ShellDecoderDecode(void *decoder, ShellSample s, int opusFrames, ShellDecoded *out);
 void ShellDecoderFlush(void *decoder);
 void ShellDecoderRelease(void *decoder);
-void ShellDecodedTake(ShellDecoded f, void *dst);
+int ShellDecodedTake(ShellDecoded f, void *dst);

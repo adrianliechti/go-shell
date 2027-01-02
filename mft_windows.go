@@ -36,6 +36,7 @@ const (
 	// IMFActivate
 	activateObject = 33
 	// IMFTransform
+	mftGetInputStreamInfo     = 6
 	mftGetOutputStreamInfo    = 7
 	mftGetAttributes          = 8
 	mftGetOutputAvailableType = 14
@@ -56,6 +57,7 @@ const (
 	mftMessageEnd         = 0x10000001
 	mftMessageEndOfStream = 0x10000002
 	mftMessageStart       = 0x10000003
+	mftNoSample           = 0x300         // MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE
 	mftProvidesSamples    = 0x100 | 0x200 // provides, or can
 	mfENotAccepting       = 0xc00d36b5
 	mfEStreamChange       = 0xc00d6d61
@@ -100,9 +102,9 @@ func (t *mfThread) stop() { close(t.calls) }
 
 // transform is an MFT with one input and one output.
 type transform struct {
-	mft     *comObject
-	info    struct{ flags, size, alignment uint32 } // its output's
-	started bool
+	mft            *comObject
+	inputAlignment uint32
+	started        bool
 	// spare is a sample for its output, and room its buffer; nil when the
 	// transform provides them.
 	spare, room *comObject
@@ -138,13 +140,21 @@ func (t *transform) message(m uint32) { t.mft.call(mftProcessMessage, uintptr(m)
 
 // start begins streaming, once the types are set.
 func (t *transform) start() error {
-	t.info.flags = 0
-	if err := checkMF("GetOutputStreamInfo", t.mft.call(mftGetOutputStreamInfo, 0, uintptr(unsafe.Pointer(&t.info)))); err != nil {
+	var in struct {
+		latency                           int64
+		flags, size, lookahead, alignment uint32
+	}
+	if err := checkMF("GetInputStreamInfo", t.mft.call(mftGetInputStreamInfo, 0, uintptr(unsafe.Pointer(&in)))); err != nil {
+		return err
+	}
+	t.inputAlignment = in.alignment
+	var out struct{ flags, size, alignment uint32 }
+	if err := checkMF("GetOutputStreamInfo", t.mft.call(mftGetOutputStreamInfo, 0, uintptr(unsafe.Pointer(&out)))); err != nil {
 		return err
 	}
 	t.dropSpare()
-	if t.info.flags&mftProvidesSamples == 0 {
-		s, b, err := emptySample(int(t.info.size))
+	if out.flags&mftProvidesSamples == 0 {
+		s, b, err := emptySample(int(out.size), out.alignment)
 		if err != nil {
 			return err
 		}
@@ -231,7 +241,7 @@ func (t *transform) collect(take func(*comObject) error) error {
 			}
 		case int32(hr) < 0:
 			err = checkMF("ProcessOutput", hr)
-		case out.sample != nil:
+		case out.sample != nil && out.status&mftNoSample != mftNoSample:
 			err = take(out.sample)
 		}
 		release(out.sample)
@@ -267,13 +277,6 @@ func getUINT32(o *comObject, key comGUID) (v uint32, ok bool) {
 func getUINT64(o *comObject, key comGUID) (v uint64, ok bool) {
 	hr := o.call(attrGetUINT64, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&v)))
 	return v, int32(hr) >= 0
-}
-
-// pictureType is an NV12 or P010 media type.
-type pictureType struct {
-	width, height, stride int // of what the buffers hold
-	bytes                 int // per sample
-	crop                  image.Rectangle
 }
 
 func readPictureType(mt *comObject, subtype comGUID) (p pictureType, err error) {
@@ -324,30 +327,4 @@ func contents(s *comObject, read func(data []byte) error) error {
 	}
 	defer b.call(bufferUnlock)
 	return read(unsafe.Slice(p, size))
-}
-
-// pixels copies the part of a picture that is shown.
-func (t pictureType) pixels(s *comObject) (f MediaFrame, err error) {
-	err = contents(s, func(data []byte) error {
-		w, h := t.crop.Dx(), t.crop.Dy()
-		row := (w + 1) / 2 * 2 * t.bytes
-		f = MediaFrame{Width: w, Height: h, Stride: row, Depth: 8, Pix: make([]byte, row*(h+(h+1)/2))}
-		if t.bytes == 2 {
-			f.Depth = 10
-		}
-		stride := t.stride
-		rows := t.height + (t.height+1)/2
-		if len(data) < stride*(rows-1)+row {
-			return fmt.Errorf("shell: %d bytes for a picture of %d×%d", len(data), t.width, t.height)
-		}
-		left := t.crop.Min.X * t.bytes
-		for y := range h {
-			copy(f.Pix[y*row:][:row], data[(t.crop.Min.Y+y)*stride+left:])
-		}
-		for y := range (h + 1) / 2 {
-			copy(f.Pix[(h+y)*row:][:row], data[(t.height+t.crop.Min.Y/2+y)*stride+left:])
-		}
-		return nil
-	})
-	return f, err
 }

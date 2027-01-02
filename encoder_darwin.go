@@ -8,7 +8,6 @@ import "C"
 
 import (
 	"fmt"
-	"runtime"
 	"unsafe"
 )
 
@@ -41,9 +40,6 @@ func newEncoder(o EncoderOptions) (encoderBackend, error) {
 }
 
 func (e *vtEncoder) encode(f MediaFrame, duration uint32, key bool) ([]MediaSample, error) {
-	var pin runtime.Pinner
-	defer pin.Unpin()
-	pin.Pin(&f.Pix[0])
 	var forced C.int
 	if key {
 		forced = 1

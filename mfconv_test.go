@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"encoding/json"
+	"image"
 	"os"
 	"testing"
 )
@@ -26,7 +27,42 @@ func testTrack(t *testing.T) (MediaTrack, []MediaSample) {
 	return clip.MediaTrack, clip.Samples
 }
 
+func TestMFDisplayAperture(t *testing.T) {
+	// The last UV row ends partway into a padded row. One byte less
+	// must fail even though there is room for a row starting at x=0.
+	for i, depth := range []int{8, 10} {
+		size := i + 1
+		p := pictureType{width: 8, height: 6, stride: 10 * size, bytes: size, crop: image.Rect(2, 2, 6, 6)}
+		data := make([]byte, (8*10+6)*size)
+		for i := range data {
+			data[i] = byte(i)
+		}
+		f, err := p.pixels(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []byte
+		for _, row := range []int{2, 3, 4, 5, 7, 8} {
+			want = append(want, data[(row*10+2)*size:(row*10+6)*size]...)
+		}
+		if f.Depth != depth || f.Stride != 4*size || !bytes.Equal(f.Pix, want) {
+			t.Errorf("%d bytes per sample: got %+v, want %v", size, f, want)
+		}
+		if _, err := p.pixels(data[:len(data)-1]); err == nil {
+			t.Error("accepted a short final row")
+		}
+	}
+}
+
 func TestMFConversions(t *testing.T) {
+	for _, bad := range []string{"avc10", "avc1.", "mp4a.400"} {
+		if _, ok := mfCodecOf(bad); ok {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if toAnnexB([]byte{1}, 0, nil) != nil {
+		t.Error("accepted a zero-byte length")
+	}
 	track, samples := testTrack(t)
 	if c, ok := mfCodecOf(track.Codec); !ok || !c.video || !c.annexB || c.subtype != 0x34363248 {
 		t.Fatalf("mfCodecOf(%s) = %+v", track.Codec, c)

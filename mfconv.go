@@ -1,7 +1,10 @@
 package shell
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
+	"image"
 	"strings"
 )
 
@@ -18,16 +21,20 @@ type mfCodec struct {
 }
 
 func mfCodecOf(codec string) (mfCodec, bool) {
+	is := func(name string) bool {
+		suffix, ok := strings.CutPrefix(codec, name)
+		return ok && (suffix == "" || len(suffix) > 1 && suffix[0] == '.')
+	}
 	switch {
-	case strings.HasPrefix(codec, "avc1") || strings.HasPrefix(codec, "avc3"):
+	case is("avc1") || is("avc3"):
 		return mfCodec{video: true, subtype: fourCC("H264"), annexB: true}, true
-	case strings.HasPrefix(codec, "hvc1") || strings.HasPrefix(codec, "hev1"):
+	case is("hvc1") || is("hev1"):
 		return mfCodec{video: true, subtype: fourCC("HEVC"), annexB: true}, true
-	case strings.HasPrefix(codec, "vp09"):
+	case is("vp09"):
 		return mfCodec{video: true, subtype: fourCC("VP90")}, true
-	case strings.HasPrefix(codec, "av01"):
+	case is("av01"):
 		return mfCodec{video: true, subtype: fourCC("AV01")}, true
-	case strings.HasPrefix(codec, "mp4a.40") || codec == "mp4a.66" || codec == "mp4a.67" || codec == "mp4a.68":
+	case is("mp4a.40") || codec == "mp4a.66" || codec == "mp4a.67" || codec == "mp4a.68":
 		return mfCodec{subtype: 0x1610}, true // WAVE_FORMAT_MPEG_HEAAC
 	case codec == "mp3" || strings.EqualFold(codec, "mp4a.69") || strings.EqualFold(codec, "mp4a.6b"):
 		return mfCodec{subtype: 0x0055}, true // WAVE_FORMAT_MPEGLAYER3
@@ -96,6 +103,9 @@ func parameterSets(codec string, config []byte) (annexB []byte, lengthSize int) 
 // toAnnexB converts a sample's length-prefixed NAL units to Annex B,
 // after prefix (the parameter sets, for a key frame).
 func toAnnexB(data []byte, lengthSize int, prefix []byte) []byte {
+	if lengthSize < 1 || lengthSize > 4 {
+		return nil
+	}
 	out := make([]byte, 0, len(prefix)+len(data)+16)
 	out = append(out, prefix...)
 	for len(data) >= lengthSize {
@@ -104,7 +114,7 @@ func toAnnexB(data []byte, lengthSize int, prefix []byte) []byte {
 			n = n<<8 | int(c)
 		}
 		data = data[lengthSize:]
-		if n > len(data) {
+		if n < 0 || n > len(data) {
 			n = len(data)
 		}
 		out = append(append(out, 0, 0, 0, 1), data[:n]...)
@@ -127,13 +137,13 @@ func audioSpecificConfig(esds []byte) []byte {
 			b = b[1:]
 			n = n<<7 | int(c&0x7F)
 			if c&0x80 == 0 {
-				break
+				if n > len(b) {
+					break
+				}
+				return tag, b[:n], b[n:], true
 			}
 		}
-		if n > len(b) {
-			return 0, nil, nil, false
-		}
-		return tag, b[:n], b[n:], true
+		return 0, nil, nil, false
 	}
 	tag, es, _, ok := descriptor(esds)
 	if !ok || tag != 3 || len(es) < 3 {
@@ -208,7 +218,7 @@ func avcSample(annexB []byte) (data, config []byte, key bool) {
 		}
 		data = append(binary.BigEndian.AppendUint32(data, uint32(len(u))), u...)
 	}
-	if len(sps) < 4 || len(pps) == 0 {
+	if len(sps) < 4 || len(sps) > 0xFFFF || len(pps) == 0 || len(pps) > 0xFFFF {
 		return data, nil, key
 	}
 	config = []byte{1, sps[1], sps[2], sps[3], 0xFF, 0xE1}
@@ -222,25 +232,46 @@ func avcSample(annexB []byte) (data, config []byte, key bool) {
 
 // splitAnnexB returns the NAL units between start codes.
 func splitAnnexB(b []byte) (units [][]byte) {
-	start := -1
-	add := func(end int) {
-		if start < 0 {
-			return
-		}
-		for end > start && b[end-1] == 0 { // (trailing zeros, the next start code's first too)
-			end--
-		}
-		if end > start {
-			units = append(units, b[start:end])
+	start := []byte{0, 0, 1}
+	_, b, ok := bytes.Cut(b, start)
+	for ok {
+		var u []byte
+		u, b, ok = bytes.Cut(b, start)
+		// Strip trailing zeros, including the next start code's first.
+		if u = bytes.TrimRight(u, "\x00"); len(u) > 0 {
+			units = append(units, u)
 		}
 	}
-	for i := 0; i+2 < len(b); i++ {
-		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
-			add(i)
-			start = i + 3
-			i += 2
-		}
-	}
-	add(len(b))
 	return units
+}
+
+// pictureType is an NV12 or P010 media type.
+type pictureType struct {
+	width, height, stride int // of what the buffers hold
+	bytes                 int // per sample
+	crop                  image.Rectangle
+}
+
+// pixels copies the displayed part of a padded NV12 or P010 buffer.
+// Check the end of the last cropped UV row before allocating either plane.
+func (t pictureType) pixels(data []byte) (MediaFrame, error) {
+	w, h := t.crop.Dx(), t.crop.Dy()
+	row := (w + 1) / 2 * 2 * t.bytes
+	left := t.crop.Min.X * t.bytes
+	topUV := t.height + t.crop.Min.Y/2
+	rowsUV := (h + 1) / 2
+	if t.stride < left+row || len(data) < left+row || (len(data)-left-row)/t.stride < topUV+rowsUV-1 {
+		return MediaFrame{}, fmt.Errorf("shell: %d bytes for a picture of %d×%d", len(data), t.width, t.height)
+	}
+	f := MediaFrame{Width: w, Height: h, Stride: row, Depth: 8, Pix: make([]byte, row*(h+rowsUV))}
+	if t.bytes == 2 {
+		f.Depth = 10
+	}
+	for y := range h {
+		copy(f.Pix[y*row:][:w*t.bytes], data[(t.crop.Min.Y+y)*t.stride+left:])
+	}
+	for y := range rowsUV {
+		copy(f.Pix[(h+y)*row:][:row], data[(topUV+y)*t.stride+left:])
+	}
+	return f, nil
 }

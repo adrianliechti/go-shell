@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"bytes"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,6 +76,7 @@ func CanEncode(codec string) bool {
 
 // NewEncoder opens an encoder.
 func NewEncoder(o EncoderOptions) (*Encoder, error) {
+	o.Codec = strings.TrimSpace(o.Codec)
 	if h264Profile(o.Codec) == 0 {
 		return nil, errors.ErrUnsupported
 	}
@@ -83,7 +86,7 @@ func NewEncoder(o EncoderOptions) (*Encoder, error) {
 	if o.Timescale == 0 {
 		return nil, errors.New("shell: encoder without timescale")
 	}
-	if o.Framerate <= 0 || o.Framerate > 1000 {
+	if !(o.Framerate > 0 && o.Framerate <= 1000) {
 		o.Framerate = 30
 	}
 	if o.Bitrate <= 0 { // (a tenth of a bit a pixel)
@@ -108,10 +111,13 @@ func (e *Encoder) Encode(f MediaFrame, key bool) ([]MediaSample, error) {
 	if e.backend == nil {
 		return nil, ErrEncoderClosed
 	}
-	if f.Width != e.opts.Width || f.Height != e.opts.Height || f.Depth != 8 || f.Stride < f.Width || len(f.Pix) < f.Stride*(f.Height+f.Height/2) {
+	// The last UV row need not end in padding. Check before multiplying.
+	if f.Width != e.opts.Width || f.Height != e.opts.Height || f.Depth != 8 ||
+		f.Stride < f.Width || f.Stride > math.MaxInt32 || len(f.Pix) < f.Width ||
+		f.Height+f.Height/2-1 > (len(f.Pix)-f.Width)/f.Stride {
 		return nil, errors.New("shell: not a picture of the encoder's size")
 	}
-	duration := max(uint32(float64(e.opts.Timescale)/e.opts.Framerate), 1)
+	duration := uint32(min(max(float64(e.opts.Timescale)/e.opts.Framerate, 1), math.MaxUint32))
 	return e.backend.encode(f, duration, key)
 }
 
@@ -133,7 +139,7 @@ func (e *Encoder) Config() []byte {
 	if e.backend == nil {
 		return nil
 	}
-	return e.backend.config()
+	return bytes.Clone(e.backend.config())
 }
 
 // Close releases the encoder. It is idempotent.

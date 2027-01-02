@@ -747,7 +747,7 @@ func (st *mfStream) deliver() {
 		st.samples = st.samples[1:]
 		token := st.requests[0]
 		st.requests = st.requests[1:]
-		s, err := newSample(p.data, p.time, p.duration, p.key)
+		s, err := newSample(p.data, p.time, p.duration, p.key, 0)
 		if err == nil {
 			if st.gap {
 				setUINT32(s, mfSampleDiscontinuity, 1)

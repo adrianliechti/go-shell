@@ -228,6 +228,40 @@ func TestDecoderAudio(t *testing.T) {
 	}
 }
 
+// A stream can alternate packet durations. The converter must preserve
+// both the start of the stream and the first samples after each change.
+func TestDecoderOpusPacketLengths(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("AudioToolbox")
+	}
+	clips := testClips(t)
+	d, err := NewDecoder(clips["opus"].MediaTrack, DecoderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for range 2 {
+		var pts int64
+		for i, name := range []string{"opus", "opus", "opus10", "opus10", "opus", "opus10"} {
+			s := clips[name].Samples[i]
+			s.PTS = pts
+			n := opusFrames(s.Data)
+			got, err := d.Decode(s)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("%s packet %d gave %d outputs: %v", name, i, len(got), err)
+			}
+			f := got[0]
+			if f.PTS != pts || f.Channels != 2 || len(f.Samples) != n*2 {
+				t.Errorf("%s packet %d: got %d samples at %d, want %d at %d", name, i, len(f.Samples), f.PTS, n*2, pts)
+			}
+			pts += int64(n)
+		}
+		if _, err := d.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestDecoderErrors(t *testing.T) {
 	if _, err := NewDecoder(MediaTrack{Video: true, Codec: "avc1.64001f"}, DecoderOptions{}); err == nil {
 		t.Error("track without timescale")
@@ -235,8 +269,10 @@ func TestDecoderErrors(t *testing.T) {
 	if _, err := NewDecoder(MediaTrack{Video: true, Codec: "theora", Timescale: 1000, Width: 16, Height: 16}, DecoderOptions{}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("theora: %v", err)
 	}
-	if CanDecode("theora") {
-		t.Error("decodes theora")
+	for _, bad := range []string{"theora", "avc10", "avc1.", "avc1\x00extra", "mp4a.400"} {
+		if CanDecode(bad) {
+			t.Errorf("decodes %q", bad)
+		}
 	}
 	c := testClips(t)["h264"]
 	needDecoder(t, c.Codec)
@@ -260,6 +296,21 @@ func TestCodecHeaders(t *testing.T) {
 		if got := configDepth(clips[name].Codec, clips[name].Config); got != want {
 			t.Errorf("%s: %d bits, want %d", name, got, want)
 		}
+	}
+	// The same High 10 profile can carry 8 or 10 bit samples, even
+	// without the optional bit depths at the end of the avcC.
+	c := []byte{1, 110, 0, 11, 0xff, 0xe1, 0, 7, 0x67, 110, 0, 11, 0xa6, 0xcd, 0x94}
+	for i := 0; i < len(c); i++ {
+		if got := configDepth("avc1.6e000b", c[:i]); got != 8 {
+			t.Errorf("truncated avcC (%d bytes): %d bits", i, got)
+		}
+	}
+	if got := configDepth("avc1.6e000b", c); got != 10 {
+		t.Errorf("High 10: %d bits, want 10", got)
+	}
+	c[12] = 0xac
+	if got := configDepth("avc3.6e000b", c); got != 8 {
+		t.Errorf("High 10: %d bits, want 8", got)
 	}
 	for name, want := range map[string]int{"opus": 960, "opus10": 480} {
 		if got := opusFrames(clips[name].Samples[3].Data); got != want {

@@ -1,7 +1,10 @@
 package shell
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
+	"math/bits"
 	"strings"
 	"sync"
 )
@@ -59,16 +62,23 @@ var ErrDecoderClosed = errors.New("shell: decoder closed")
 // parameter, or its first part. It may differ from Decodes, which is about
 // what a Video plays.
 func CanDecode(codec string) bool {
-	return platformCanDecode(strings.TrimSpace(codec))
+	return !strings.ContainsRune(codec, 0) && platformCanDecode(strings.TrimSpace(codec))
 }
 
 // NewDecoder opens a decoder of a track.
 func NewDecoder(t MediaTrack, o DecoderOptions) (*Decoder, error) {
+	t.Codec = strings.TrimSpace(t.Codec)
+	if strings.ContainsRune(t.Codec, 0) {
+		return nil, errors.ErrUnsupported
+	}
 	if t.Timescale == 0 {
 		return nil, errors.New("shell: media track without timescale")
 	}
 	if t.Video && (t.Width <= 0 || t.Height <= 0) {
 		return nil, errors.New("shell: video track without a size")
+	}
+	if t.Width > math.MaxInt32 || t.Height > math.MaxInt32 || t.Channels > math.MaxInt32 || len(t.Config) > math.MaxInt32 {
+		return nil, errors.New("shell: media track too large")
 	}
 	b, err := newDecoder(t, o)
 	if err != nil {
@@ -88,6 +98,9 @@ func (d *Decoder) Decode(s MediaSample) ([]MediaFrame, error) {
 	}
 	if len(s.Data) == 0 {
 		return nil, nil
+	}
+	if len(s.Data) > math.MaxInt32 {
+		return nil, errors.New("shell: sample too large")
 	}
 	return d.backend.decode(s)
 }
@@ -125,6 +138,8 @@ func (d *Decoder) Close() {
 // configuration says: 8, 10 or 12.
 func configDepth(codec string, config []byte) int {
 	switch {
+	case strings.HasPrefix(codec, "avc1") || strings.HasPrefix(codec, "avc3"):
+		return avcDepth(config)
 	case strings.HasPrefix(codec, "hvc1") || strings.HasPrefix(codec, "hev1"):
 		if len(config) >= 23 {
 			return 8 + int(config[17]&7)
@@ -140,6 +155,47 @@ func configDepth(codec string, config []byte) int {
 			}
 			return 10
 		}
+	}
+	return 8
+}
+
+// avcDepth reads bit_depth_luma_minus8 from the first SPS in an avcC.
+// The optional extension at the end of the record is often absent.
+func avcDepth(c []byte) int {
+	if len(c) < 15 || c[0] != 1 || c[5]&31 == 0 || c[8]&31 != 7 {
+		return 8
+	}
+	if n := int(binary.BigEndian.Uint16(c[6:])); n < 7 || n > len(c)-8 {
+		return 8
+	}
+	switch c[9] { // profile_idc
+	case 110, 122, 244, 44: // High 10, High 4:2:2, High 4:4:4, CAVLC 4:4:4
+	default:
+		return 8
+	}
+	// The three unsigned Exp-Golomb codes take at most 11, 5 and 5 bits.
+	v := uint32(c[12])<<24 | uint32(c[13])<<16 | uint32(c[14])<<8
+	ue := func() uint32 {
+		n := bits.LeadingZeros32(v)
+		if n > 5 {
+			return 32
+		}
+		x := (v << n) >> (31 - n)
+		v <<= 2*n + 1
+		return x - 1
+	}
+	if ue() > 31 { // seq_parameter_set_id
+		return 8
+	}
+	switch ue() { // chroma_format_idc
+	case 0, 1, 2:
+	case 3:
+		v <<= 1 // separate_colour_plane_flag
+	default:
+		return 8
+	}
+	if depth := ue(); depth <= 6 {
+		return 8 + int(depth)
 	}
 	return 8
 }

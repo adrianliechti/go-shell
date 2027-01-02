@@ -21,7 +21,7 @@ var (
 	procMFCreateStreamDescriptor       = mfplat.NewProc("MFCreateStreamDescriptor")
 	procMFCreatePresentationDescriptor = mfplat.NewProc("MFCreatePresentationDescriptor")
 	procMFCreateSample                 = mfplat.NewProc("MFCreateSample")
-	procMFCreateMemoryBuffer           = mfplat.NewProc("MFCreateMemoryBuffer")
+	procMFCreateAlignedMemoryBuffer    = mfplat.NewProc("MFCreateAlignedMemoryBuffer")
 	procMFCreateAsyncResult            = mfplat.NewProc("MFCreateAsyncResult")
 	procMFCreateDXGIDeviceManager      = mfplat.NewProc("MFCreateDXGIDeviceManager")
 	procMFTEnumEx                      = mfplat.NewProc("MFTEnumEx")
@@ -311,21 +311,28 @@ func newMediaType(t MediaTrack) (*comObject, error) {
 }
 
 // emptySample makes a sample of a buffer with room for size bytes.
-func emptySample(size int) (s, b *comObject, err error) {
+func emptySample(size int, alignment uint32) (s, b *comObject, err error) {
 	if r, _, _ := procMFCreateSample.Call(uintptr(unsafe.Pointer(&s))); int32(r) < 0 {
 		return nil, nil, checkMF("MFCreateSample", r)
 	}
-	if r, _, _ := procMFCreateMemoryBuffer.Call(uintptr(max(size, 1)), uintptr(unsafe.Pointer(&b))); int32(r) < 0 {
+	// Stream info gives an alignment in bytes. MFCreateAlignedMemoryBuffer
+	// takes its mask (e.g. MF_16_BYTE_ALIGNMENT is 15).
+	mask := max(alignment, 1) - 1
+	if r, _, _ := procMFCreateAlignedMemoryBuffer.Call(uintptr(max(size, 1)), uintptr(mask), uintptr(unsafe.Pointer(&b))); int32(r) < 0 {
 		release(s)
-		return nil, nil, checkMF("MFCreateMemoryBuffer", r)
+		return nil, nil, checkMF("MFCreateAlignedMemoryBuffer", r)
 	}
-	s.call(sampleAddBuffer, uintptr(unsafe.Pointer(b)))
+	if err := checkMF("AddBuffer", s.call(sampleAddBuffer, uintptr(unsafe.Pointer(b)))); err != nil {
+		release(b)
+		release(s)
+		return nil, nil, err
+	}
 	return s, b, nil
 }
 
 // newSample makes a sample of data at a time and duration (100 ns).
-func newSample(data []byte, time, duration int64, key bool) (*comObject, error) {
-	s, b, err := emptySample(len(data))
+func newSample(data []byte, time, duration int64, key bool, alignment uint32) (*comObject, error) {
+	s, b, err := emptySample(len(data), alignment)
 	if err != nil {
 		return nil, err
 	}

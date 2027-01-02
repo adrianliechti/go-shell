@@ -74,18 +74,23 @@ func (d *vtDecoder) decode(s MediaSample) ([]MediaFrame, error) {
 	if f.ref == nil {
 		return nil, nil
 	}
+	out := MediaFrame{PTS: s.PTS}
+	var dst unsafe.Pointer
 	if f.channels > 0 {
-		out := MediaFrame{PTS: s.PTS, SampleRate: float64(f.sampleRate), Channels: int(f.channels),
-			Samples: make([]float32, int(f.channels)*int(f.frames))}
-		C.ShellDecodedTake(f, unsafe.Pointer(&out.Samples[0]))
-		return []MediaFrame{out}, nil
+		out.SampleRate, out.Channels = float64(f.sampleRate), int(f.channels)
+		out.Samples = make([]float32, out.Channels*int(f.frames))
+		dst = unsafe.Pointer(&out.Samples[0])
+	} else {
+		out.Width, out.Height, out.Stride, out.Depth = int(f.width), int(f.height), int(f.stride), 8
+		if f.wide != 0 {
+			out.Depth = 10
+		}
+		out.Pix = make([]byte, out.Stride*(out.Height+(out.Height+1)/2))
+		dst = unsafe.Pointer(&out.Pix[0])
 	}
-	out := MediaFrame{PTS: s.PTS, Width: int(f.width), Height: int(f.height), Stride: int(f.stride), Depth: 8}
-	if f.wide != 0 {
-		out.Depth = 10
+	if status := C.ShellDecodedTake(f, dst); status != 0 {
+		return nil, fmt.Errorf("shell: copying decoded frame: error %d", int(status))
 	}
-	out.Pix = make([]byte, out.Stride*(out.Height+(out.Height+1)/2))
-	C.ShellDecodedTake(f, unsafe.Pointer(&out.Pix[0]))
 	return []MediaFrame{out}, nil
 }
 

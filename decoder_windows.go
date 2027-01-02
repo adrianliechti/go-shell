@@ -33,7 +33,7 @@ func platformCanDecode(codec string) bool {
 
 func newDecoder(t MediaTrack, o DecoderOptions) (decoderBackend, error) {
 	c, ok := mfCodecOf(t.Codec)
-	if !ok {
+	if !ok || c.video != t.Video {
 		return nil, errors.ErrUnsupported
 	}
 	thread, err := newMFThread()
@@ -148,7 +148,7 @@ func (d *mftDecoder) decode(s MediaSample) (frames []MediaFrame, err error) {
 	d.do(func() {
 		at := mfTime(s.PTS, d.track.Timescale)
 		var in *comObject
-		if in, err = newSample(data, at, mfTime(int64(s.Duration), d.track.Timescale), s.Sync); err != nil {
+		if in, err = newSample(data, at, mfTime(int64(s.Duration), d.track.Timescale), s.Sync, d.inputAlignment); err != nil {
 			return
 		}
 		defer release(in)
@@ -190,10 +190,12 @@ func (d *mftDecoder) take(frames *[]MediaFrame) func(*comObject) error {
 }
 
 func (d *mftDecoder) frame(s *comObject) (f MediaFrame, err error) {
-	if d.codec.video {
-		return d.picture.pixels(s)
-	}
 	err = contents(s, func(data []byte) error {
+		if d.codec.video {
+			var err error
+			f, err = d.picture.pixels(data)
+			return err
+		}
 		size := 2
 		if d.float {
 			size = 4
